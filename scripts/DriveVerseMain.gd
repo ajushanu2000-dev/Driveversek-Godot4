@@ -30,7 +30,14 @@ const VEHICLE_FLEET := [
 	{"name": "Nissan GT-R Patrol 2013", "glb": "res://assets/nissan_gtr_patrol_2013.glb", "len": 4.69, "w": 1.89, "h": 1.42, "max_spd": 87.5, "accel": 27.0, "is_bus": false},
 	{"name": "Lexus LFA Patrol", "glb": "res://assets/lexus_lfa_2012_patrol.glb", "len": 4.50, "w": 1.90, "h": 1.24, "max_spd": 90.3, "accel": 26.5, "is_bus": false},
 	{"name": "Ford Shelby GT500 Patrol", "glb": "res://assets/ford_shelby_gt500_patrol.glb", "len": 4.81, "w": 1.94, "h": 1.40, "max_spd": 80.6, "accel": 25.0, "is_bus": false},
-	{"name": "City Ambulance 108", "glb": "res://assets/ambulance_shvan92.glb", "len": 5.05, "w": 1.88, "h": 2.45, "max_spd": 42.0, "accel": 12.0, "is_bus": false}
+	{"name": "City Ambulance 108", "glb": "res://assets/ambulance_shvan92.glb", "len": 5.05, "w": 1.88, "h": 2.45, "max_spd": 42.0, "accel": 12.0, "is_bus": false},
+	{"name": "Bugatti EB110 Super Sport 1992", "glb": "res://assets/bugatti_eb110_ss.glb", "len": 4.40, "w": 1.94, "h": 1.13, "max_spd": 98.0, "accel": 29.0, "is_bus": false},
+	{"name": "Porsche 911 (Interior)", "glb": "res://assets/porsche_911_interior.glb", "len": 4.52, "w": 1.85, "h": 1.30, "max_spd": 87.0, "accel": 25.5, "is_bus": false},
+	{"name": "2025 Kuhl Racing A90 GR Supra", "glb": "res://assets/kuhl_gr_supra_2025.glb", "len": 4.38, "w": 1.86, "h": 1.29, "max_spd": 82.0, "accel": 24.5, "is_bus": false},
+	{"name": "2027 Nissan Skyline V38", "glb": "res://assets/nissan_skyline_v38_2027.glb", "len": 4.81, "w": 1.82, "h": 1.44, "max_spd": 84.0, "accel": 25.0, "is_bus": false},
+	{"name": "Toyota Mark II JZX81", "glb": "res://assets/toyota_mark_ii_jzx81.glb", "len": 4.69, "w": 1.70, "h": 1.38, "max_spd": 68.0, "accel": 20.5, "is_bus": false},
+	{"name": "Maruti Suzuki Alto 800 (2020)", "glb": "res://assets/alto_800_2020.glb", "len": 3.45, "w": 1.52, "h": 1.48, "max_spd": 39.0, "accel": 11.5, "is_bus": false},
+	{"name": "Maruti 800 AC", "glb": "res://assets/maruti_800_ac.glb", "len": 3.34, "w": 1.44, "h": 1.41, "max_spd": 36.0, "accel": 10.5, "is_bus": false}
 ]
 
 var sun_light: DirectionalLight3D
