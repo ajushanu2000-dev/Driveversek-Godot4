@@ -122,6 +122,50 @@ jobs:
                           print(f"[MISS] {dname}: decompressed zip had no convertible 3D model")
               else:
                   print(f"[MISS] {dname}: unrecognized payload magic={data[:16]!r}")
+          # Download and convert 7 new cars from Car-v1 release
+          import urllib.request
+          rel_base = "https://github.com/ajushanu2000-dev/Driveversek-Godot4/releases/download/Car-v1"
+          bugatti_out = os.path.join(out_dir, "bugatti_eb110_ss.glb")
+          try:
+              urllib.request.urlretrieve(f"{rel_base}/bugatti_eb110_super_sport_1992_by_alex.ka.glb", bugatti_out)
+              print(f"[RELEASE-OK] bugatti_eb110_ss.glb ({os.path.getsize(bugatti_out)//1024} KB)")
+          except Exception as e:
+              print(f"[RELEASE-MISS] bugatti_eb110_ss.glb: {e}")
+
+          release_zips = [
+              ("2020-maruti-suzuki-alto-800.zip", "alto_800_2020.glb"),
+              ("2025-kuhl-racing-a90-gr-supra-spec-d.zip", "kuhl_gr_supra_2025.glb"),
+              ("2027-nissan-skyline-v38.zip", "nissan_skyline_v38_2027.glb"),
+              ("maruti-800-ac.zip", "maruti_800_ac.glb"),
+              ("porsche-911-with-interior.zip", "porsche_911_interior.glb"),
+              ("toyota-mark-ii-jzx81-wwwvecarzcom.zip", "toyota_mark_ii_jzx81.glb"),
+          ]
+          for zname, out_name in release_zips:
+              out_glb = os.path.join(out_dir, out_name)
+              stem = os.path.splitext(out_name)[0]
+              with tempfile.TemporaryDirectory() as tmp:
+                  ztmp = os.path.join(tmp, zname)
+                  try:
+                      urllib.request.urlretrieve(f"{rel_base}/{zname}", ztmp)
+                      ex_dir = os.path.join(tmp, "ex")
+                      os.makedirs(ex_dir, exist_ok=True)
+                      with zipfile.ZipFile(ztmp, "r") as zf:
+                          zf.extractall(ex_dir)
+                      res = convert_dir_to_glb(ex_dir, out_glb)
+                      if res:
+                          print(f"[RELEASE-OK] {zname} -> {out_name} via {res} ({os.path.getsize(out_glb)//1024} KB)")
+                      else:
+                          gltfs = [os.path.join(r, fn) for r, _, fs in os.walk(ex_dir) for fn in fs if fn.lower().endswith(".gltf")]
+                          if gltfs:
+                              fb_dir = os.path.join(out_dir, stem)
+                              if os.path.exists(fb_dir):
+                                  shutil.rmtree(fb_dir)
+                              shutil.copytree(ex_dir, fb_dir)
+                              print(f"[RELEASE-OK] {zname} -> {stem}/ (gltf fallback, {os.path.getsize(gltfs[0])//1024} KB)")
+                          else:
+                              print(f"[RELEASE-MISS] {zname}: no convertible 3D model found")
+                  except Exception as e:
+                      print(f"[RELEASE-MISS] {zname}: {e}")
           PYEOF
           echo "Total GLB count: $(ls -1 assets/*.glb 2>/dev/null | wc -l)"
           rm -rf backup_assets
