@@ -601,25 +601,52 @@ func _build_open_world() -> void:
 		Color(0.86, 0.46, 0.20), # Orange
 		Color(0.91, 0.89, 0.84)  # White
 	]
-	var roof_colors := [Color(0.64, 0.21, 0.14), Color(0.24, 0.31, 0.40)]
+	var roof_colors := [Color(0.64, 0.21, 0.14), Color(0.24, 0.31, 0.40)] # Red & slate-blue tiles
+	var old_win_col := Color(0.12, 0.16, 0.22)
+	var old_trim_col := Color(0.94, 0.92, 0.88)
 	var block_starts := [-147.0, -67.0, 13.0, 93.0]
 	for b in range(block_starts.size()):
 		var z0: float = block_starts[b]
+		# Stone quay wall along the water + waterfront promenade
 		_make_box(Vector3(193.6, 0.75, z0 + 27.0), Vector3(2.0, 1.6, 54.0), Color(0.54, 0.53, 0.50), 0.88, 0.0, true)
 		_make_box(Vector3(189.0, 0.08, z0 + 27.0), Vector3(7.2, 0.16, 54.0), Color(0.60, 0.58, 0.55), 0.86, 0.0, true)
+		# Keep trees along the waterfront promenade
+		for t_i in range(2):
+			var wt := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(8.5, 7.8, 8.5))
+			if wt != null:
+				var wtw := Node3D.new()
+				wtw.position = Vector3(189.6, 0.16, z0 + 14.0 + float(t_i) * 26.0)
+				wtw.add_child(wt)
+				add_child(wtw)
 		for h in range(8):
 			var hz: float = z0 + 3.375 + float(h) * 6.75
-			var floors: int = 3 + ((b * 7 + h * 3) % 3)
+			var floors: int = 3 + ((b * 7 + h * 3) % 3) # 3 to 5 floors
 			var wall_h: float = float(floors) * 3.15
-			var roof_h: float = 3.8 + float(h % 3) * 0.65
+			var roof_h: float = 4.2 + float(h % 3) * 0.75 # Steep gable roof
 			var wcol: Color = wall_colors[(b * 8 + h) % wall_colors.size()]
 			var rcol: Color = roof_colors[(b + h) % 2]
+			# Narrow house body (solid)
 			_make_box(Vector3(179.4, wall_h * 0.5, hz), Vector3(11.2, wall_h, 6.65), wcol, 0.82, 0.0, true)
-			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5, hz), Vector3(11.34, roof_h, 6.55), wcol, 0.82)
-			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5 + 0.16, hz), Vector3(11.95, roof_h + 0.28, 7.12), rcol, 0.76)
+			# Visible painted triangle of wall under BOTH gable ends (+X waterfront & -X street)
+			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5, hz), Vector3(11.42, roof_h, 6.50), wcol, 0.82)
+			# Steep red or slate-blue tiled gable roof overhanging the slopes (leaving wall triangles exposed!)
+			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5 + 0.22, hz), Vector3(11.26, roof_h + 0.34, 7.22), rcol, 0.74)
+			# Multi-floor facade windows & street-level doorway facing the waterfront (+X) and street (-X)
+			for side in [-1.0, 1.0]:
+				var wx := 179.4 + side * 5.66
+				_make_box(Vector3(wx, 1.25, hz), Vector3(0.16, 2.3, 1.35), Color(0.26, 0.17, 0.12), 0.75, 0.0, false)
+				for fl in range(1, floors):
+					var wy := float(fl) * 3.15 + 1.35
+					for wj in [-1.65, 0.0, 1.65]:
+						_make_box(Vector3(wx, wy, hz + wj), Vector3(0.16, 1.55, 0.92), old_win_col, 0.12, 0.20, false)
+						_make_box(Vector3(wx + side * 0.03, wy - 0.82, hz + wj), Vector3(0.20, 0.14, 1.08), old_trim_col, 0.78, 0.0, false)
+				# Small attic window centered in the gable triangle
+				_make_box(Vector3(wx + side * 0.08, wall_h + roof_h * 0.38, hz), Vector3(0.18, 1.15, 0.88), old_win_col, 0.14, 0.18, false)
+			# Small dormers & chimneys on steep roofs
 			if h % 2 == 0:
-				_make_box(Vector3(178.0, wall_h + roof_h * 0.72, hz + 1.8), Vector3(0.9, 2.2, 0.9), Color(0.58, 0.28, 0.22), 0.88, 0.0, false)
-				_make_gable_prism(Vector3(181.2, wall_h + roof_h * 0.42, hz - 1.6), Vector3(2.2, 1.5, 1.7), rcol, 0.78, PI * 0.5)
+				_make_box(Vector3(178.0, wall_h + roof_h * 0.76, hz + 1.7), Vector3(0.95, 2.3, 0.95), Color(0.58, 0.28, 0.22), 0.86, 0.0, false)
+				_make_gable_prism(Vector3(181.2, wall_h + roof_h * 0.44, hz - 1.5), Vector3(2.1, 1.55, 1.65), rcol, 0.76, PI * 0.5)
+				_make_box(Vector3(182.25, wall_h + roof_h * 0.36, hz - 1.5), Vector3(0.14, 0.95, 0.72), old_win_col, 0.14, 0.18, false)
 
 	# 5. Real 3D Landmarks (Cathedral, Stadium, Airport, Forest Waterfall House, Forest Trees)
 	var landmarks := [
