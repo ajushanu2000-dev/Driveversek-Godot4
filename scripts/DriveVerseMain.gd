@@ -104,19 +104,22 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.75
+	env.ambient_light_sky_contribution = 0.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.05
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
-	env.glow_bloom = 0.18
+	env.glow_bloom = 0.22
 	env.glow_hdr_threshold = 1.1
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 150.0
 	env.fog_depth_end = 520.0
 	env.fog_aerial_perspective = 0.6
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.12
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -125,9 +128,9 @@ func _setup_environment() -> void:
 	sun_light = DirectionalLight3D.new()
 	sun_light.light_energy = 1.65
 	sun_light.shadow_enabled = true
-	sun_light.shadow_bias = 0.04
-	sun_light.shadow_normal_bias = 1.2
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.shadow_bias = 0.025
+	sun_light.shadow_normal_bias = 0.8
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun_light.directional_shadow_max_distance = 135.0
 	sun_light.directional_shadow_blend_splits = true
 	add_child(sun_light)
@@ -188,6 +191,58 @@ func _load_glb_normalized(path: String, target_size: Vector3) -> Node3D:
 		var min_y := aabb.position.y * scale_f
 		inst.position = Vector3(-center.x, -min_y, -center.z)
 	return inst
+
+func _upgrade_vehicle_materials(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mi.mesh != null:
+			var sc := mi.mesh.get_surface_count()
+			for s in range(sc):
+				var orig := mi.get_active_material(s)
+				if orig is BaseMaterial3D:
+					var mat := orig.duplicate() as BaseMaterial3D
+					mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+					var tag := (mi.name + " " + mat.resource_name).to_lower()
+					if mat.normal_enabled:
+						mat.normal_scale = maxf(mat.normal_scale, 1.15)
+					if "glass" in tag or "window" in tag or "windshield" in tag:
+						mat.roughness = 0.04
+						mat.metallic = 0.15
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 1.0
+						mat.clearcoat_roughness = 0.03
+					elif "tire" in tag or "tyre" in tag or "rubber" in tag:
+						mat.roughness = 0.78
+						mat.metallic = 0.0
+						mat.clearcoat_enabled = false
+					elif "rim" in tag or "wheel" in tag or "chrome" in tag or "caliper" in tag or "calliper" in tag or "brake" in tag or "exhaust" in tag or "badge" in tag or "grille" in tag or "metal" in tag:
+						mat.metallic = maxf(mat.metallic, 0.85)
+						mat.roughness = minf(mat.roughness, 0.22)
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.65
+						mat.clearcoat_roughness = 0.10
+					elif "light" in tag or "lamp" in tag or "emissive" in tag:
+						mat.roughness = 0.08
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.9
+						if mat.emission_enabled:
+							mat.emission_energy_multiplier = maxf(mat.emission_energy_multiplier, 1.8)
+					elif "interior" in tag or "seat" in tag or "dash" in tag or "carpet" in tag or "cabin" in tag or "leather" in tag:
+						mat.roughness = clampf(mat.roughness, 0.45, 0.82)
+						mat.clearcoat_enabled = false
+					else:
+						mat.metallic = maxf(mat.metallic, 0.35)
+						mat.roughness = minf(mat.roughness, 0.24)
+						mat.clearcoat_enabled = true
+						mat.clearcoat = 0.92
+						mat.clearcoat_roughness = 0.06
+						mat.rim_enabled = true
+						mat.rim = 0.25
+						mat.rim_tint = 0.4
+					mi.set_surface_override_material(s, mat)
+	for child in root.get_children():
+		_upgrade_vehicle_materials(child)
 
 func _compute_mesh_aabb(node: Node) -> AABB:
 	var combined := AABB()
@@ -421,6 +476,7 @@ func _spawn_vehicles() -> void:
 		var vis := _load_glb_normalized(spec["glb"], Vector3(spec["w"], spec["h"], spec["len"]))
 		if vis != null:
 			body.add_child(vis)
+			_upgrade_vehicle_materials(vis)
 		add_child(body)
 		vehicles.append({
 			"body": body,
