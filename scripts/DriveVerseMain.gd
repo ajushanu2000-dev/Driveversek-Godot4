@@ -333,6 +333,173 @@ func _make_gable_prism(pos: Vector3, sz: Vector3, col: Color, rough: float = 0.8
 	add_child(mi)
 	return mi
 
+func _make_mansard_roof(pos: Vector3, base_w: float, base_d: float, lower_h: float, upper_h: float, slate_col: Color, cap_col: Color) -> void:
+	# Lower steep blue-gray slate Mansard frustum (4 steeply sloped sides)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw0 := base_w * 0.5
+	var hd0 := base_d * 0.5
+	var inset := 1.25
+	var hw1 := maxf(1.0, hw0 - inset)
+	var hd1 := maxf(1.0, hd0 - inset)
+	var y0 := 0.0
+	var y1 := lower_h
+	var quads := [
+		# +Z front slope
+		[Vector3(-hw0, y0, hd0), Vector3(hw0, y0, hd0), Vector3(hw1, y1, hd1), Vector3(-hw1, y1, hd1)],
+		# -Z back slope
+		[Vector3(hw0, y0, -hd0), Vector3(-hw0, y0, -hd0), Vector3(-hw1, y1, -hd1), Vector3(hw1, y1, -hd1)],
+		# +X east slope
+		[Vector3(hw0, y0, hd0), Vector3(hw0, y0, -hd0), Vector3(hw1, y1, -hd1), Vector3(hw1, y1, hd1)],
+		# -X west slope
+		[Vector3(-hw0, y0, -hd0), Vector3(-hw0, y0, hd0), Vector3(-hw1, y1, hd1), Vector3(-hw1, y1, -hd1)]
+	]
+	for q in quads:
+		var n: Vector3 = (q[1] - q[0]).cross(q[2] - q[0]).normalized()
+		st.set_normal(n)
+		st.add_vertex(q[0])
+		st.add_vertex(q[1])
+		st.add_vertex(q[2])
+		st.set_normal(n)
+		st.add_vertex(q[0])
+		st.add_vertex(q[2])
+		st.add_vertex(q[3])
+	var lower_mi := MeshInstance3D.new()
+	lower_mi.mesh = st.commit()
+	var lower_mat := StandardMaterial3D.new()
+	lower_mat.albedo_color = slate_col
+	lower_mat.roughness = 0.62
+	lower_mat.metallic = 0.08
+	lower_mi.material_override = lower_mat
+	lower_mi.position = pos
+	lower_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(lower_mi)
+
+	# Almost-flat upper Mansard roof cap
+	var st2 := SurfaceTool.new()
+	st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw2 := maxf(0.5, hw1 - 0.85)
+	var hd2 := maxf(0.5, hd1 - 0.85)
+	var y2 := y1 + upper_h
+	var cap_quads := [
+		[Vector3(-hw1, y1, hd1), Vector3(hw1, y1, hd1), Vector3(hw2, y2, hd2), Vector3(-hw2, y2, hd2)],
+		[Vector3(hw1, y1, -hd1), Vector3(-hw1, y1, -hd1), Vector3(-hw2, y2, -hd2), Vector3(hw2, y2, -hd2)],
+		[Vector3(hw1, y1, hd1), Vector3(hw1, y1, -hd1), Vector3(hw2, y2, -hd2), Vector3(hw2, y2, hd2)],
+		[Vector3(-hw1, y1, -hd1), Vector3(-hw1, y1, hd1), Vector3(-hw2, y2, hd2), Vector3(-hw2, y2, -hd2)],
+		# Flat top deck
+		[Vector3(-hw2, y2, hd2), Vector3(hw2, y2, hd2), Vector3(hw2, y2, -hd2), Vector3(-hw2, y2, -hd2)]
+	]
+	for q in cap_quads:
+		var n2: Vector3 = (q[1] - q[0]).cross(q[2] - q[0]).normalized()
+		st2.set_normal(n2)
+		st2.add_vertex(q[0])
+		st2.add_vertex(q[1])
+		st2.add_vertex(q[2])
+		st2.set_normal(n2)
+		st2.add_vertex(q[0])
+		st2.add_vertex(q[2])
+		st2.add_vertex(q[3])
+	var cap_mi := MeshInstance3D.new()
+	cap_mi.mesh = st2.commit()
+	var cap_mat := StandardMaterial3D.new()
+	cap_mat.albedo_color = cap_col
+	cap_mat.roughness = 0.70
+	cap_mat.metallic = 0.12
+	cap_mi.material_override = cap_mat
+	cap_mi.position = pos
+	cap_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(cap_mi)
+
+func _build_paris_mansard_block(cx: float, cz: float, block_idx: int) -> void:
+	var cream_stone := Color(0.92, 0.88, 0.79)
+	var cream_trim := Color(0.96, 0.93, 0.86)
+	var slate_blue_gray := Color(0.24, 0.29, 0.36)
+	var slate_cap := Color(0.30, 0.35, 0.42)
+	var iron_black := Color(0.08, 0.09, 0.11)
+	var glass_dark := Color(0.11, 0.16, 0.22)
+	var shop_glow := Color(0.92, 0.80, 0.56)
+	var awning_colors := [
+		Color(0.48, 0.12, 0.16), # Parisian burgundy
+		Color(0.12, 0.30, 0.22), # Forest green
+		Color(0.14, 0.20, 0.36), # Deep navy
+		Color(0.56, 0.42, 0.24)  # Warm bronze-tan
+	]
+
+	var bw := 26.0
+	var bd := 46.0
+	var wall_h := 16.0 + float(block_idx % 2) * 2.4
+	var lower_roof_h := 3.6
+	var upper_roof_h := 0.55
+
+	# 1. Main pale cream Haussmann limestone body (solid collision)
+	_make_box(Vector3(cx, wall_h * 0.5, cz), Vector3(bw, wall_h, bd), cream_stone, 0.78, 0.0, true)
+	pvs_occluders.append(Rect2(cx - bw * 0.45, cz - bd * 0.45, bw * 0.90, bd * 0.90))
+
+	# Horizontal stone cornices (above ground shops & below Mansard eaves)
+	_make_box(Vector3(cx, 3.85, cz), Vector3(bw + 0.55, 0.45, bd + 0.55), cream_trim, 0.74, 0.0, false)
+	_make_box(Vector3(cx, wall_h - 0.15, cz), Vector3(bw + 0.85, 0.55, bd + 0.85), cream_trim, 0.74, 0.0, false)
+
+	# 2. Street-level Parisian shops on East & West facades (recessed warm glass + awnings)
+	var shop_count := 5
+	var shop_step := (bd - 6.0) / float(shop_count)
+	for side in [-1.0, 1.0]:
+		var fx := cx + side * (bw * 0.5 + 0.08)
+		for s in range(shop_count):
+			var sz_pos := cz - (bd * 0.5 - 3.0) + (float(s) + 0.5) * shop_step
+			var awn_col: Color = awning_colors[(block_idx + s) % awning_colors.size()]
+			# Shopfront dark frame & warm display window
+			_make_box(Vector3(fx, 1.75, sz_pos), Vector3(0.22, 3.1, shop_step - 1.3), iron_black, 0.35, 0.65, false)
+			_make_box(Vector3(fx + side * 0.06, 1.65, sz_pos), Vector3(0.16, 2.55, shop_step - 1.9), shop_glow, 0.18, 0.10, false)
+			# Classic Parisian shop awning
+			_make_box(Vector3(fx + side * 0.55, 3.35, sz_pos), Vector3(1.15, 0.24, shop_step - 1.1), awn_col, 0.82, 0.0, false)
+
+	# 3. Tall French windows + black wrought-iron balconies on upper floors (3 floors above shops)
+	var win_bays := 7
+	var win_step := (bd - 4.0) / float(win_bays)
+	var floor_ys := [6.0, 9.6, 13.2]
+	if wall_h > 17.5:
+		floor_ys.append(16.0)
+	for side in [-1.0, 1.0]:
+		var wx := cx + side * (bw * 0.5 + 0.07)
+		# Continuous Haussmann 2nd-floor & top-floor black iron balconies
+		_make_box(Vector3(cx + side * (bw * 0.5 + 0.45), 4.75, cz), Vector3(0.90, 0.14, bd - 1.2), cream_trim, 0.72, 0.0, false)
+		_make_box(Vector3(cx + side * (bw * 0.5 + 0.86), 5.30, cz), Vector3(0.08, 0.95, bd - 1.2), iron_black, 0.32, 0.75, false)
+		var top_balc_y: float = floor_ys[floor_ys.size() - 1] - 1.25
+		_make_box(Vector3(cx + side * (bw * 0.5 + 0.42), top_balc_y, cz), Vector3(0.84, 0.14, bd - 1.2), cream_trim, 0.72, 0.0, false)
+		_make_box(Vector3(cx + side * (bw * 0.5 + 0.80), top_balc_y + 0.52, cz), Vector3(0.08, 0.92, bd - 1.2), iron_black, 0.32, 0.75, false)
+		for fy in floor_ys:
+			for b in range(win_bays):
+				var wz := cz - (bd * 0.5 - 2.0) + (float(b) + 0.5) * win_step
+				# Tall French window
+				_make_box(Vector3(wx, fy, wz), Vector3(0.18, 2.45, 1.45), glass_dark, 0.08, 0.25, false)
+				# Window stone header
+				_make_box(Vector3(wx + side * 0.06, fy + 1.32, wz), Vector3(0.22, 0.20, 1.72), cream_trim, 0.76, 0.0, false)
+				# Individual black iron railing guard
+				_make_box(Vector3(wx + side * 0.24, fy - 0.75, wz), Vector3(0.28, 0.82, 1.65), iron_black, 0.32, 0.75, false)
+
+	# 4. Steep blue-gray slate Mansard roof + almost-flat top cap
+	_make_mansard_roof(Vector3(cx, wall_h, cz), bw + 0.35, bd + 0.35, lower_roof_h, upper_roof_h, slate_blue_gray, slate_cap)
+
+	# 5. Row of small dormer windows along the steep lower slate roof (East & West sides)
+	for side in [-1.0, 1.0]:
+		var dx := cx + side * (bw * 0.5 - 0.35)
+		for b in range(win_bays):
+			var dz := cz - (bd * 0.5 - 2.0) + (float(b) + 0.5) * win_step
+			_make_box(Vector3(dx, wall_h + 1.55, dz), Vector3(0.95, 1.65, 1.25), cream_trim, 0.75, 0.0, false)
+			_make_box(Vector3(dx + side * 0.45, wall_h + 1.50, dz), Vector3(0.14, 1.20, 0.82), glass_dark, 0.10, 0.20, false)
+			_make_box(Vector3(dx, wall_h + 2.48, dz), Vector3(1.12, 0.24, 1.45), slate_blue_gray, 0.62, 0.0, false)
+
+	# 6. Tall Parisian chimneys rising from the flat Mansard crown
+	var roof_top_y := wall_h + lower_roof_h + upper_roof_h
+	for c_i in range(4):
+		var ch_z := cz - 15.0 + float(c_i) * 10.0
+		var ch_x := cx + (-5.5 if (c_i % 2 == 0) else 5.5)
+		_make_box(Vector3(ch_x, roof_top_y + 1.45, ch_z), Vector3(1.05, 3.1, 1.65), cream_stone, 0.84, 0.0, false)
+		_make_box(Vector3(ch_x, roof_top_y + 3.12, ch_z), Vector3(1.22, 0.26, 1.82), slate_cap, 0.74, 0.0, false)
+		# Terracotta chimney pots
+		_make_box(Vector3(ch_x, roof_top_y + 3.45, ch_z - 0.35), Vector3(0.32, 0.52, 0.32), Color(0.68, 0.36, 0.24), 0.86, 0.0, false)
+		_make_box(Vector3(ch_x, roof_top_y + 3.45, ch_z + 0.35), Vector3(0.32, 0.52, 0.32), Color(0.68, 0.36, 0.24), 0.86, 0.0, false)
+		
 func _build_open_world() -> void:
 	# 1. Continuous Ground Plane (solid)
 	_make_box(Vector3(0, -0.5, 0), Vector3(4000, 1.0, 4000), Color(0.24, 0.34, 0.19), 0.92, 0.0, true)
@@ -371,6 +538,9 @@ func _build_open_world() -> void:
 		for bz in [-120.0, -40.0, 40.0, 120.0]:
 			if bx == 40.0 and bz == -40.0:
 				continue
+			if bx == 120.0:
+				_build_paris_mansard_block(bx, bz, int(round((bz + 120.0) / 80.0)))
+				continue
 			b_idx += 1
 			var pack_path := "res://assets/building_pack_%d.glb" % ((b_idx % 6) + 1)
 			var bh := 28.0 + float((b_idx * 11) % 34)
@@ -397,7 +567,18 @@ func _build_open_world() -> void:
 				pvs_occluders.append(Rect2(bx - 11.2, bz - 11.2, 22.4, 22.4))
 			else:
 				_make_box(Vector3(bx, bh * 0.5, bz), Vector3(24.0, bh, 24.0), Color(0.45, 0.50, 0.58), 0.45, 0.2, true)
-
+	# 3b. Park beside the Parisian Mansard Street (block x=40, z=-40) + Avenue Trees
+	_make_box(Vector3(40.0, 0.06, -40.0), Vector3(48.0, 0.12, 48.0), Color(0.20, 0.44, 0.22), 0.90, 0.0, true)
+	_make_box(Vector3(40.0, 0.13, -40.0), Vector3(4.5, 0.04, 48.0), Color(0.76, 0.72, 0.64), 0.88, 0.0, false)
+	_make_box(Vector3(40.0, 0.13, -40.0), Vector3(48.0, 0.04, 4.5), Color(0.76, 0.72, 0.64), 0.88, 0.0, false)
+	for p_pos in [Vector3(24.0, 0.0, -56.0), Vector3(56.0, 0.0, -56.0), Vector3(24.0, 0.0, -24.0), Vector3(56.0, 0.0, -24.0), Vector3(92.0, 0.0, -70.0), Vector3(92.0, 0.0, -10.0), Vector3(92.0, 0.0, 50.0), Vector3(92.0, 0.0, 110.0)]:
+		var p_tree := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(11.0, 9.5, 11.0))
+		if p_tree != null:
+			var ptw := Node3D.new()
+			ptw.position = p_pos
+			ptw.add_child(p_tree)
+			add_child(ptw)
+			
 	# 4. CastleRiver Water & Old Town Left-Bank Gable-Roof Waterfront
 	var river_mat := StandardMaterial3D.new()
 	river_mat.albedo_color = Color(0.08, 0.32, 0.46, 0.88)
