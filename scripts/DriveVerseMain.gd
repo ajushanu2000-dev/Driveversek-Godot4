@@ -82,6 +82,15 @@ var settings_panel: PanelContainer
 var lbl_settings_title: Label
 var quality_preset: String = "4K"
 var quality_buttons: Dictionary = {}
+var impostors_enabled: bool = true
+var occlusion_enabled: bool = true
+var btn_impostors: Button
+var btn_occlusion: Button
+var tower_records: Array = [] # { "node": Node3D, "pos": Vector3, "w": float, "h": float, "style": int, "is_impostor": bool }
+var impostor_mmi: MultiMeshInstance3D
+var impostor_mm: MultiMesh
+var impostor_atlas_tex: ImageTexture
+var pvs_occluders: Array = [] # Array of Rect2 (min_x, min_z, size_x, size_z)
 
 func _ready() -> void:
 	_setup_environment()
@@ -377,6 +386,15 @@ func _build_open_world() -> void:
 				cs.position.y = bh * 0.5
 				wrap.add_child(cs)
 				add_child(wrap)
+				tower_records.append({
+					"node": b_node,
+					"pos": Vector3(bx, 0.0, bz),
+					"w": 26.0,
+					"h": bh,
+					"style": (b_idx % 6),
+					"is_impostor": false
+				})
+				pvs_occluders.append(Rect2(bx - 11.2, bz - 11.2, 22.4, 22.4))
 			else:
 				_make_box(Vector3(bx, bh * 0.5, bz), Vector3(24.0, bh, 24.0), Color(0.45, 0.50, 0.58), 0.45, 0.2, true)
 
@@ -464,6 +482,193 @@ func _build_open_world() -> void:
 			cs.position.y = 5.0
 			twrap.add_child(cs)
 			add_child(twrap)
+	_setup_tower_impostors()
+
+func _setup_tower_impostors() -> void:
+	# Bake 1024x768 RGBA8 atlas once on load: 8 yaw directions (cols) x 6 tower styles (rows)
+	# Each cell is 128x128 with 6px empty transparent padding so colors never bleed
+	var atlas_w := 1024
+	var atlas_h := 768
+	var img := Image.create(atlas_w, atlas_h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var palettes := [
+		[Color(0.42, 0.50, 0.62), Color(0.68, 0.78, 0.90)],
+		[Color(0.56, 0.54, 0.50), Color(0.80, 0.78, 0.72)],
+		[Color(0.32, 0.42, 0.54), Color(0.54, 0.70, 0.84)],
+		[Color(0.48, 0.46, 0.44), Color(0.74, 0.72, 0.68)],
+		[Color(0.28, 0.38, 0.48), Color(0.52, 0.68, 0.82)],
+		[Color(0.52, 0.44, 0.38), Color(0.78, 0.70, 0.62)]
+	]
+	var pad := 6
+	for row in range(6):
+		var base_c: Color = palettes[row][0]
+		var win_c: Color = palettes[row][1]
+		for col in range(8):
+			var angle := float(col) * (TAU / 8.0)
+			var diag := absf(sin(2.0 * angle)) # 0 on cardinal face, 1 on 45-deg corner
+			var ox := col * 128
+			var oy := row * 128
+			var inner_w := 128 - pad * 2
+			var inner_h := 128 - pad * 2
+			var half_w := int(round(float(inner_w) * (0.36 + 0.10 * diag)))
+			var cx := ox + 64
+			var ridge_x := cx + int(round(sin(angle) * float(half_w) * 0.25))
+			var top_y := oy + pad + 10
+			var bot_y := oy + 128 - pad
+			var crown_y := top_y + 12 + (row % 3) * 5
+			for py in range(top_y, bot_y):
+				var t_y := float(py - top_y) / maxf(1.0, float(bot_y - top_y))
+				var cur_hw := half_w
+				if py < crown_y:
+					cur_hw = int(float(half_w) * (0.45 if (row % 2 == 0) else 0.72))
+				elif py < top_y + 6:
+					cur_hw = 2
+				var x0 := clampi(cx - cur_hw, ox + pad, ox + 128 - pad - 1)
+				var x1 := clampi(cx + cur_hw, ox + pad, ox + 128 - pad - 1)
+				var floor_band := ((py - top_y) % 7) >= 2 and ((py - top_y) % 7) <= 5
+				for px in range(x0, x1 + 1):
+					var side_shade := 0.88 if px < ridge_x else (0.72 if diag > 0.3 else 0.86)
+					var col_band := ((px - x0) % 6) >= 1 and ((px - x0) % 6) <= 4
+					var is_win := floor_band and col_band and py >= crown_y + 3 and py < bot_y - 8
+					var c := win_c if is_win else base_c
+					var v_grad := lerpf(1.05, 0.76, t_y)
+					img.set_pixel(px, py, Color(c.r * side_shade * v_grad, c.g * side_shade * v_grad, c.b * side_shade * v_grad, 1.0))
+	impostor_atlas_tex = ImageTexture.create_from_image(img)
+
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D impostor_atlas : source_color, filter_linear_mipmap, repeat_disable;
+void fragment() {
+	vec2 uv = INSTANCE_CUSTOM.xy + UV * INSTANCE_CUSTOM.zw;
+	vec4 tex = texture(impostor_atlas, uv);
+	ALBEDO = tex.rgb;
+	ALPHA = tex.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+	ROUGHNESS = 0.55;
+	METALLIC = 0.15;
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = sh
+	smat.set_shader_parameter("impostor_atlas", impostor_atlas_tex)
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	quad.material = smat
+
+	impostor_mm = MultiMesh.new()
+	impostor_mm.transform_format = MultiMesh.TRANSFORM_3D
+	impostor_mm.use_custom_data = true
+	impostor_mm.mesh = quad
+	impostor_mm.instance_count = max(1, tower_records.size())
+	impostor_mm.visible_instance_count = 0
+
+	impostor_mmi = MultiMeshInstance3D.new()
+	impostor_mmi.multimesh = impostor_mm
+	impostor_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(impostor_mmi)
+
+func _is_point_occluded_by_buildings(cam_p: Vector3, tgt_p: Vector3) -> bool:
+	if not occlusion_enabled:
+		return false
+	var d2d := Vector2(tgt_p.x - cam_p.x, tgt_p.z - cam_p.z)
+	if d2d.length() < 55.0:
+		return false
+	# Same or adjacent 80m street-block cell -> always visible
+	var sx := int(floor((cam_p.x + 600.0) / 80.0))
+	var sz := int(floor((cam_p.z + 600.0) / 80.0))
+	var tx := int(floor((tgt_p.x + 600.0) / 80.0))
+	var tz := int(floor((tgt_p.z + 600.0) / 80.0))
+	if abs(tx - sx) <= 1 and abs(tz - sz) <= 1:
+		return false
+	var p0 := Vector2(cam_p.x, cam_p.z)
+	var p1 := Vector2(tgt_p.x, tgt_p.z)
+	for r in pvs_occluders:
+		var rect: Rect2 = r
+		if rect.has_point(p0) or rect.has_point(p1):
+			continue
+		var dir := p1 - p0
+		var tmin := 0.0
+		var tmax := 1.0
+		if absf(dir.x) < 0.0001:
+			if p0.x < rect.position.x or p0.x > rect.end.x:
+				continue
+		else:
+			var tx1 := (rect.position.x - p0.x) / dir.x
+			var tx2 := (rect.end.x - p0.x) / dir.x
+			if tx1 > tx2:
+				var tmp := tx1
+				tx1 = tx2
+				tx2 = tmp
+			tmin = maxf(tmin, tx1)
+			tmax = minf(tmax, tx2)
+			if tmin > tmax:
+				continue
+		if absf(dir.y) < 0.0001:
+			if p0.y < rect.position.y or p0.y > rect.end.y:
+				continue
+		else:
+			var ty1 := (rect.position.y - p0.y) / dir.y
+			var ty2 := (rect.end.y - p0.y) / dir.y
+			if ty1 > ty2:
+				var tmp2 := ty1
+				ty1 = ty2
+				ty2 = tmp2
+			tmin = maxf(tmin, ty1)
+			tmax = minf(tmax, ty2)
+			if tmin > tmax:
+				continue
+		if tmax >= tmin and tmax >= 0.0 and tmin <= 1.0:
+			return true
+	return false
+
+func _update_tower_impostors_and_occlusion() -> void:
+	if camera == null or impostor_mm == null:
+		return
+	var cp := camera.global_position
+	var vis_imp := 0
+	var pad_u := 6.0 / 1024.0
+	var pad_v := 6.0 / 768.0
+	var cell_u := 128.0 / 1024.0
+	var cell_v := 128.0 / 768.0
+	for rec in tower_records:
+		var tpos: Vector3 = rec["pos"]
+		var node: Node3D = rec["node"]
+		var dist := Vector2(tpos.x - cp.x, tpos.z - cp.z).length()
+		var was_imp: bool = rec["is_impostor"]
+		var use_imp := false
+		if impostors_enabled:
+			use_imp = (dist > 130.0) if was_imp else (dist > 155.0)
+		rec["is_impostor"] = use_imp
+		var occluded := _is_point_occluded_by_buildings(cp, tpos)
+		if occluded:
+			node.visible = false
+			continue
+		if use_imp:
+			node.visible = false
+			var yaw := atan2(cp.x - tpos.x, cp.z - tpos.z)
+			var dir_idx := int(floor(wrapf(yaw + PI / 8.0, 0.0, TAU) / (TAU / 8.0))) % 8
+			var row: int = rec["style"]
+			var w_proj: float = rec["w"] * (1.0 + 0.18 * absf(sin(2.0 * yaw)))
+			var h_val: float = rec["h"]
+			var b := Basis(Vector3.UP, yaw).scaled(Vector3(w_proj, h_val, 1.0))
+			var xform := Transform3D(b, Vector3(tpos.x, h_val * 0.5, tpos.z))
+			impostor_mm.set_instance_transform(vis_imp, xform)
+			impostor_mm.set_instance_custom_data(vis_imp, Color(float(dir_idx) * cell_u + pad_u, float(row) * cell_v + pad_v, cell_u - 2.0 * pad_u, cell_v - 2.0 * pad_v))
+			vis_imp += 1
+		else:
+			node.visible = true
+	impostor_mm.visible_instance_count = vis_imp
+	# Occlusion-cull hidden distant vehicles (never player car or cars within 55m; physics keeps running!)
+	for i in range(vehicles.size()):
+		var v: Dictionary = vehicles[i]
+		var body: CharacterBody3D = v["body"]
+		if i == active_vehicle_idx:
+			body.visible = true
+		else:
+			body.visible = not _is_point_occluded_by_buildings(cp, body.global_position)
 
 func _spawn_vehicles() -> void:
 	for i in range(VEHICLE_FLEET.size()):
@@ -554,7 +759,7 @@ func _setup_mobile_hud() -> void:
 	settings_panel.offset_left = -380
 	settings_panel.offset_top = 74
 	settings_panel.offset_right = -16
-	settings_panel.offset_bottom = 176
+	settings_panel.offset_bottom = 232
 	settings_panel.visible = false
 	hud_layer.add_child(settings_panel)
 	var svbox := VBoxContainer.new()
@@ -574,6 +779,25 @@ func _setup_mobile_hud() -> void:
 		qb.pressed.connect(func(): _apply_graphics_quality(qname, true))
 		qbox.add_child(qb)
 		quality_buttons[qname] = qb
+	var dbox := HBoxContainer.new()
+	dbox.add_theme_constant_override("separation", 8)
+	svbox.add_child(dbox)
+	btn_impostors = Button.new()
+	btn_impostors.text = "IMP: ON"
+	btn_impostors.custom_minimum_size = Vector2(164, 44)
+	btn_impostors.pressed.connect(func():
+		impostors_enabled = not impostors_enabled
+		btn_impostors.text = "IMP: ON" if impostors_enabled else "IMP: OFF"
+	)
+	dbox.add_child(btn_impostors)
+	btn_occlusion = Button.new()
+	btn_occlusion.text = "OCC: ON"
+	btn_occlusion.custom_minimum_size = Vector2(164, 44)
+	btn_occlusion.pressed.connect(func():
+		occlusion_enabled = not occlusion_enabled
+		btn_occlusion.text = "OCC: ON" if occlusion_enabled else "OCC: OFF"
+	)
+	dbox.add_child(btn_occlusion)
 
 	# On-foot sleek translucent joystick (Bottom-Left)
 	foot_controls = Control.new()
@@ -781,6 +1005,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_step_player(delta)
 	_update_camera(delta)
+	_update_tower_impostors_and_occlusion()
 	_update_hud()
 
 func _update_day_night(delta: float) -> void:
