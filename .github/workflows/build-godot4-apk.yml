@@ -34,6 +34,40 @@ jobs:
               echo "Unpacked road-hd.zip -> assets/road_hd.glb"
             fi
           fi
+          for z in backup_assets/app/src/main/assets/*.zip; do
+            [ -f "$z" ] || continue
+            base=$(basename "$z" .zip)
+            if [ "$base" = "road-hd" ]; then
+              continue
+            fi
+            rm -rf /tmp/veh_unpack && mkdir -p /tmp/veh_unpack
+            unzip -o "$z" -d /tmp/veh_unpack >/dev/null
+            found=$(find /tmp/veh_unpack -type f -name "*.glb" | head -n 1)
+            if [ -n "$found" ]; then
+              cp "$found" "assets/${base}.glb"
+              echo "Unpacked $(basename "$z") -> assets/${base}.glb"
+            fi
+          done
+          for d in lb_ferrari_f40.dat kawasaki_ninja_3d.dat; do
+            f="backup_assets/app/src/main/assets/$d"
+            [ -f "$f" ] || continue
+            stem="${d%.dat}"
+            magic=$(head -c 4 "$f")
+            if [ "$magic" = "glTF" ]; then
+              cp "$f" "assets/${stem}.glb"
+              echo "Copied $d -> assets/${stem}.glb"
+            elif [ "$(head -c 2 "$f")" = "PK" ]; then
+              rm -rf /tmp/veh_unpack && mkdir -p /tmp/veh_unpack
+              unzip -o "$f" -d /tmp/veh_unpack >/dev/null
+              found=$(find /tmp/veh_unpack -type f -name "*.glb" | head -n 1)
+              if [ -n "$found" ]; then
+                cp "$found" "assets/${stem}.glb"
+                echo "Unpacked $d -> assets/${stem}.glb"
+              fi
+            fi
+          done
+          rm -rf /tmp/veh_unpack
+          echo "Total GLB count: $(ls -1 assets/*.glb 2>/dev/null | wc -l)"
           rm -rf backup_assets /tmp/road_unpack
           ls -lh assets/
 
