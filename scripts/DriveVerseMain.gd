@@ -690,6 +690,270 @@ func _build_right_bank_glass_towers() -> void:
 	cyl2.radial_segments = 28
 	_add_glass_tower_mesh(Vector3(326.0, 29.0, 72.0), cyl2, mat_blue, Vector3(20.0, 58.0, 20.0))
 
+func _make_spire_pyramid(pos: Vector3, base_w: float, h: float, col: Color, rough: float = 0.45, metal: float = 0.35) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := base_w * 0.5
+	var p0 := Vector3(-hw, 0.0, -hw)
+	var p1 := Vector3( hw, 0.0, -hw)
+	var p2 := Vector3( hw, 0.0,  hw)
+	var p3 := Vector3(-hw, 0.0,  hw)
+	var apex := Vector3(0.0, h, 0.0)
+	var tris := [[p0, p1, apex], [p1, p2, apex], [p2, p3, apex], [p3, p0, apex]]
+	for t in tris:
+		var n: Vector3 = (t[1] - t[0]).cross(t[2] - t[0]).normalized()
+		st.set_normal(n)
+		for v in t:
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = rough
+	mat.metallic = metal
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+
+func _build_gothic_cathedral(cx: float, cz: float) -> void:
+	# Pale, weathered Gothic limestone cathedral rising far above surrounding roofs
+	var stone := Color(0.82, 0.79, 0.72)
+	var stone_dark := Color(0.70, 0.67, 0.60)
+	var copper_green := Color(0.24, 0.56, 0.46)
+	var slate_roof := Color(0.25, 0.30, 0.36)
+	var stained_glass := Color(0.22, 0.32, 0.62)
+	var rose_glow := Color(0.78, 0.28, 0.42)
+
+	# 1. Grand Nave (solid) + steep pitched Gothic roof
+	_make_box(Vector3(cx, 14.0, cz), Vector3(18.0, 28.0, 44.0), stone, 0.86, 0.0, true)
+	pvs_occluders.append(Rect2(cx - 12.0, cz - 24.0, 24.0, 48.0))
+	_make_gable_prism(Vector3(cx, 33.5, cz), Vector3(19.2, 11.0, 44.4), slate_roof, 0.74, PI * 0.5)
+	# Transept cross-arms
+	_make_box(Vector3(cx, 12.5, cz - 4.0), Vector3(30.0, 25.0, 12.0), stone, 0.86, 0.0, true)
+	_make_gable_prism(Vector3(cx, 29.0, cz - 4.0), Vector3(30.6, 8.5, 12.6), slate_roof, 0.74, 0.0)
+	# Central crossing flèche spire (green copper)
+	_make_spire_pyramid(Vector3(cx, 38.0, cz - 4.0), 3.6, 22.0, copper_green, 0.42, 0.38)
+
+	# 2. Two tall square facade towers (z = cz + 20) with soaring green copper spires (64m total!)
+	for side in [-1.0, 1.0]:
+		var tx := cx + side * 8.2
+		var tz := cz + 19.5
+		_make_box(Vector3(tx, 20.0, tz), Vector3(8.4, 40.0, 8.4), stone, 0.85, 0.0, true)
+		_make_box(Vector3(tx, 40.4, tz), Vector3(9.0, 1.0, 9.0), stone_dark, 0.86, 0.0, false)
+		_make_spire_pyramid(Vector3(tx, 40.9, tz), 7.8, 25.0, copper_green, 0.40, 0.40)
+		# Long pointed lancet windows on towers
+		for wy in [14.0, 28.0]:
+			_make_box(Vector3(tx, wy, tz + 4.26), Vector3(2.1, 7.5, 0.20), stained_glass, 0.14, 0.22, false)
+			_make_gable_prism(Vector3(tx, wy + 4.5, tz + 4.26), Vector3(2.1, 1.8, 0.22), stained_glass, 0.14, PI * 0.5)
+			_make_box(Vector3(tx + side * 4.26, wy, tz), Vector3(0.20, 7.5, 2.1), stained_glass, 0.14, 0.22, false)
+
+	# 3. Three recessed Gothic entrance portals + Round Stained-Glass Rose Window over the doors
+	for px in [-5.0, 0.0, 5.0]:
+		var pw := 3.6 if px == 0.0 else 2.4
+		var ph := 6.2 if px == 0.0 else 4.8
+		_make_box(Vector3(cx + px, ph * 0.5, cz + 22.15), Vector3(pw, ph, 0.45), Color(0.18, 0.14, 0.12), 0.78, 0.0, false)
+		_make_gable_prism(Vector3(cx + px, ph + 1.4, cz + 22.18), Vector3(pw + 0.4, 2.8, 0.48), stone_dark, 0.84, PI * 0.5)
+
+	# Round Stained-Glass Rose Window centered over the main doors
+	var rose_frame := CylinderMesh.new()
+	rose_frame.top_radius = 4.6
+	rose_frame.bottom_radius = 4.6
+	rose_frame.height = 0.55
+	rose_frame.radial_segments = 24
+	var rf_mi := MeshInstance3D.new()
+	rf_mi.mesh = rose_frame
+	var rf_mat := StandardMaterial3D.new()
+	rf_mat.albedo_color = stone_dark
+	rf_mat.roughness = 0.84
+	rf_mi.material_override = rf_mat
+	rf_mi.position = Vector3(cx, 16.8, cz + 22.15)
+	rf_mi.rotation.x = PI * 0.5
+	add_child(rf_mi)
+
+	var rose_glass := CylinderMesh.new()
+	rose_glass.top_radius = 3.9
+	rose_glass.bottom_radius = 3.9
+	rose_glass.height = 0.65
+	rose_glass.radial_segments = 24
+	var rg_mi := MeshInstance3D.new()
+	rg_mi.mesh = rose_glass
+	var rg_mat := StandardMaterial3D.new()
+	rg_mat.albedo_color = rose_glow
+	rg_mat.emission_enabled = true
+	rg_mat.emission = Color(0.85, 0.42, 0.52)
+	rg_mat.emission_energy_multiplier = 0.75
+	rg_mat.roughness = 0.12
+	rg_mi.material_override = rg_mat
+	rg_mi.position = Vector3(cx, 16.8, cz + 22.22)
+	rg_mi.rotation.x = PI * 0.5
+	add_child(rg_mi)
+
+	# 4. Row of Flying Buttresses + Long Pointed Lancet Windows along BOTH sides of the nave
+	for side in [-1.0, 1.0]:
+		for i in range(6):
+			var bz_pos := cz - 17.5 + float(i) * 7.0
+			# Outer buttress pier + pinnacle
+			var pier_x := cx + side * 14.5
+			_make_box(Vector3(pier_x, 10.5, bz_pos), Vector3(2.2, 21.0, 2.0), stone_dark, 0.86, 0.0, true)
+			_make_spire_pyramid(Vector3(pier_x, 21.0, bz_pos), 2.0, 4.5, stone, 0.84, 0.0)
+			# Flying arch struts bridging pier to upper nave wall
+			var arch := _make_box(Vector3(cx + side * 11.6, 17.5, bz_pos), Vector3(5.6, 1.1, 1.1), stone_dark, 0.86, 0.0, false)
+			arch.rotation.z = side * -0.46
+			var arch2 := _make_box(Vector3(cx + side * 11.6, 12.8, bz_pos), Vector3(5.6, 1.0, 1.0), stone_dark, 0.86, 0.0, false)
+			arch2.rotation.z = side * -0.40
+			# Long pointed nave lancet window between buttresses
+			if i < 5:
+				var wz := bz_pos + 3.5
+				var wx := cx + side * 9.08
+				_make_box(Vector3(wx, 14.5, wz), Vector3(0.22, 11.5, 2.2), stained_glass, 0.14, 0.22, false)
+				_make_gable_prism(Vector3(wx, 21.2, wz), Vector3(0.24, 2.2, 2.2), stained_glass, 0.14, 0.0)
+
+func _add_green_roof(cx: float, roof_y: float, cz: float, w: float, d: float, seed_id: int) -> void:
+	# Narrow stone parapet edge all around the flat roof
+	var stone_edge := Color(0.76, 0.74, 0.69)
+	var edge_t := 0.55
+	var edge_h := 0.65
+	_make_box(Vector3(cx, roof_y + edge_h * 0.5, cz - d * 0.5 + edge_t * 0.5), Vector3(w, edge_h, edge_t), stone_edge, 0.86, 0.0, false)
+	_make_box(Vector3(cx, roof_y + edge_h * 0.5, cz + d * 0.5 - edge_t * 0.5), Vector3(w, edge_h, edge_t), stone_edge, 0.86, 0.0, false)
+	_make_box(Vector3(cx - w * 0.5 + edge_t * 0.5, roof_y + edge_h * 0.5, cz), Vector3(edge_t, edge_h, d - edge_t * 2.0), stone_edge, 0.86, 0.0, false)
+	_make_box(Vector3(cx + w * 0.5 - edge_t * 0.5, roof_y + edge_h * 0.5, cz), Vector3(edge_t, edge_h, d - edge_t * 2.0), stone_edge, 0.86, 0.0, false)
+
+	# Lush green roof grass bed inside the narrow stone edge
+	var grass_shades := [Color(0.22, 0.48, 0.20), Color(0.26, 0.52, 0.22), Color(0.18, 0.44, 0.20)]
+	_make_box(Vector3(cx, roof_y + 0.14, cz), Vector3(maxf(1.0, w - edge_t * 2.1), 0.28, maxf(1.0, d - edge_t * 2.1)), grass_shades[seed_id % 3], 0.92, 0.0, false)
+
+	# Varied shrubs, small trees, and pink & yellow flower patches (no two roofs look the same)
+	var shrub_col := Color(0.14, 0.36, 0.16)
+	var tree_col := Color(0.16, 0.42, 0.18)
+	var pink_col := Color(0.92, 0.42, 0.62)
+	var yellow_col := Color(0.96, 0.84, 0.22)
+	var count := 4 + (seed_id % 4)
+	for i in range(count):
+		var h1 := fmod(sin(float(seed_id * 31 + i * 17)) * 43758.5453, 1.0)
+		var h2 := fmod(sin(float(seed_id * 53 + i * 29)) * 24634.6345, 1.0)
+		if h1 < 0.0: h1 += 1.0
+		if h2 < 0.0: h2 += 1.0
+		var px := cx + (h1 - 0.5) * maxf(1.0, w - 3.2)
+		var pz := cz + (h2 - 0.5) * maxf(1.0, d - 3.2)
+		var kind := (seed_id + i) % 4
+		if kind == 0:
+			# Small rooftop tree (trunk + leafy canopy)
+			_make_box(Vector3(px, roof_y + 1.1, pz), Vector3(0.32, 1.9, 0.32), Color(0.38, 0.26, 0.16), 0.90, 0.0, false)
+			_make_box(Vector3(px, roof_y + 2.5, pz), Vector3(2.0, 1.7, 2.0), tree_col, 0.88, 0.0, false)
+		elif kind == 1:
+			# Shrub cluster
+			_make_box(Vector3(px, roof_y + 0.65, pz), Vector3(1.8, 0.95, 1.6), shrub_col, 0.90, 0.0, false)
+		elif kind == 2:
+			# Pink flowers patch
+			_make_box(Vector3(px, roof_y + 0.42, pz), Vector3(1.3, 0.42, 1.3), pink_col, 0.82, 0.0, false)
+		else:
+			# Yellow flowers patch
+			_make_box(Vector3(px, roof_y + 0.42, pz), Vector3(1.3, 0.42, 1.3), yellow_col, 0.82, 0.0, false)
+
+func _build_right_bank_courtyard_apartments() -> void:
+	# Right-bank street grid + crosswalks serving the courtyard apartment blocks (x = 355..425)
+	_make_box(Vector3(346.0, 0.03, 0.0), Vector3(14.0, 0.08, 300.0), Color(0.12, 0.125, 0.135), 0.85, 0.0, true)
+	for z_road in [-120.0, -40.0, 40.0, 120.0]:
+		_make_box(Vector3(382.0, 0.03, z_road), Vector3(88.0, 0.08, 12.0), Color(0.12, 0.125, 0.135), 0.85, 0.0, true)
+		# Crisp white crosswalk stripes
+		for s in range(5):
+			_make_box(Vector3(354.0, 0.08, z_road - 4.0 + float(s) * 2.0), Vector3(3.2, 0.02, 0.9), Color(0.94, 0.94, 0.94), 0.60, 0.0, false)
+
+	var brick_colors := [
+		Color(0.64, 0.26, 0.20), # Red brick
+		Color(0.48, 0.32, 0.22), # Brown brick
+		Color(0.76, 0.62, 0.30)  # Yellow brick
+	]
+	var white_balc := Color(0.95, 0.94, 0.91)
+	var win_dark := Color(0.12, 0.16, 0.22)
+	var block_centers := [Vector2(382.0, -80.0), Vector2(382.0, 0.0), Vector2(382.0, 80.0)]
+
+	for bi in range(block_centers.size()):
+		var cx: float = block_centers[bi].x
+		var cz: float = block_centers[bi].y
+		var outer := 46.0
+		var wing_d := 10.5
+		var base_h := 11.5
+		var tall_h := 15.0 # Some corners 1 floor taller!
+		var bcol: Color = brick_colors[bi % 3]
+		var bcol2: Color = brick_colors[(bi + 1) % 3]
+
+		# 4 Perimeter wings forming a ring around an open 25m x 25m central courtyard
+		var wings := [
+			{"pos": Vector3(cx, 0.0, cz - (outer - wing_d) * 0.5), "w": outer - wing_d * 2.0, "d": wing_d, "h": base_h, "col": bcol},
+			{"pos": Vector3(cx, 0.0, cz + (outer - wing_d) * 0.5), "w": outer - wing_d * 2.0, "d": wing_d, "h": base_h, "col": bcol2},
+			{"pos": Vector3(cx - (outer - wing_d) * 0.5, 0.0, cz), "w": wing_d, "d": outer - wing_d * 2.0, "h": base_h, "col": bcol},
+			{"pos": Vector3(cx + (outer - wing_d) * 0.5, 0.0, cz), "w": wing_d, "d": outer - wing_d * 2.0, "h": base_h, "col": bcol2}
+		]
+		for wi in range(wings.size()):
+			var wg: Dictionary = wings[wi]
+			var wp: Vector3 = wg["pos"]
+			var wh: float = wg["h"]
+			_make_box(Vector3(wp.x, wh * 0.5, wp.z), Vector3(wg["w"], wh, wg["d"]), wg["col"], 0.84, 0.0, true)
+			_add_green_roof(wp.x, wh, wp.z, wg["w"], wg["d"], bi * 19 + wi * 7 + 1)
+			# White balconies & windows on floors 2 & 3
+			for fy in [4.6, 8.2]:
+				if wg["w"] > wg["d"]:
+					for bx_off in [-8.0, 0.0, 8.0]:
+						_make_box(Vector3(wp.x + bx_off, fy, wp.z + wg["d"] * 0.5 + 0.45), Vector3(3.4, 0.95, 0.9), white_balc, 0.72, 0.0, false)
+						_make_box(Vector3(wp.x + bx_off, fy, wp.z - wg["d"] * 0.5 - 0.45), Vector3(3.4, 0.95, 0.9), white_balc, 0.72, 0.0, false)
+						_make_box(Vector3(wp.x + bx_off, fy + 0.7, wp.z + wg["d"] * 0.5 + 0.06), Vector3(2.2, 1.8, 0.14), win_dark, 0.12, 0.20, false)
+				else:
+					for bz_off in [-8.0, 0.0, 8.0]:
+						_make_box(Vector3(wp.x + wg["w"] * 0.5 + 0.45, fy, wp.z + bz_off), Vector3(0.9, 0.95, 3.4), white_balc, 0.72, 0.0, false)
+						_make_box(Vector3(wp.x - wg["w"] * 0.5 - 0.45, fy, wp.z + bz_off), Vector3(0.9, 0.95, 3.4), white_balc, 0.72, 0.0, false)
+						_make_box(Vector3(wp.x - wg["w"] * 0.5 - 0.06, fy + 0.7, wp.z + bz_off), Vector3(0.14, 1.8, 2.2), win_dark, 0.12, 0.20, false)
+
+		# 4 Corner blocks (alternate corners are 1 floor taller, each topped with its own varied Green Roof!)
+		var corner_offs := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+		for ci in range(4):
+			var co: Vector2 = corner_offs[ci]
+			var ccx := cx + co.x * (outer - wing_d) * 0.5
+			var ccz := cz + co.y * (outer - wing_d) * 0.5
+			var ch := tall_h if ((bi + ci) % 2 == 0) else base_h
+			var ccol: Color = brick_colors[(bi + ci) % 3]
+			_make_box(Vector3(ccx, ch * 0.5, ccz), Vector3(wing_d, ch, wing_d), ccol, 0.84, 0.0, true)
+			_add_green_roof(ccx, ch, ccz, wing_d, wing_d, bi * 37 + ci * 13 + 5)
+			_make_box(Vector3(ccx + co.x * (wing_d * 0.5 + 0.42), ch - 2.6, ccz), Vector3(0.85, 0.95, 3.8), white_balc, 0.72, 0.0, false)
+
+		# Open Central Courtyard Garden: grass lawn, brick paths, small round pond, and trees
+		_make_box(Vector3(cx, 0.06, cz), Vector3(25.0, 0.12, 25.0), Color(0.22, 0.48, 0.22), 0.90, 0.0, true)
+		_make_box(Vector3(cx, 0.13, cz), Vector3(2.4, 0.04, 25.0), Color(0.62, 0.34, 0.24), 0.86, 0.0, false)
+		_make_box(Vector3(cx, 0.13, cz), Vector3(25.0, 0.04, 2.4), Color(0.62, 0.34, 0.24), 0.86, 0.0, false)
+		# Small round courtyard pond with stone rim
+		var pond_rim := CylinderMesh.new()
+		pond_rim.top_radius = 4.2
+		pond_rim.bottom_radius = 4.4
+		pond_rim.height = 0.36
+		pond_rim.radial_segments = 24
+		var pr_mi := MeshInstance3D.new()
+		pr_mi.mesh = pond_rim
+		var pr_mat := StandardMaterial3D.new()
+		pr_mat.albedo_color = Color(0.68, 0.66, 0.62)
+		pr_mat.roughness = 0.85
+		pr_mi.material_override = pr_mat
+		pr_mi.position = Vector3(cx, 0.18, cz)
+		add_child(pr_mi)
+		var pond_water := CylinderMesh.new()
+		pond_water.top_radius = 3.6
+		pond_water.bottom_radius = 3.6
+		pond_water.height = 0.30
+		pond_water.radial_segments = 24
+		var pw_mi := MeshInstance3D.new()
+		pw_mi.mesh = pond_water
+		var pw_mat := StandardMaterial3D.new()
+		pw_mat.albedo_color = Color(0.10, 0.42, 0.56, 0.92)
+		pw_mat.roughness = 0.08
+		pw_mat.metallic = 0.20
+		pw_mi.material_override = pw_mat
+		pw_mi.position = Vector3(cx, 0.22, cz)
+		add_child(pw_mi)
+		# Courtyard garden trees
+		for ct in [Vector2(-7.5, -7.5), Vector2(7.5, -7.5), Vector2(-7.5, 7.5), Vector2(7.5, 7.5)]:
+			_make_box(Vector3(cx + ct.x, 1.6, cz + ct.y), Vector3(0.45, 3.2, 0.45), Color(0.36, 0.24, 0.14), 0.90, 0.0, false)
+			_make_box(Vector3(cx + ct.x, 4.1, cz + ct.y), Vector3(3.4, 2.8, 3.4), Color(0.16, 0.42, 0.18), 0.88, 0.0, false)
+
 func _build_open_world() -> void:
 	# 1. Continuous Ground Plane (solid)
 	_make_box(Vector3(0, -0.5, 0), Vector3(4000, 1.0, 4000), Color(0.24, 0.34, 0.19), 0.92, 0.0, true)
@@ -729,7 +993,10 @@ func _build_open_world() -> void:
 			if bx == 40.0 and bz == -40.0:
 				continue
 			if bx == 120.0:
-				_build_paris_mansard_block(bx, bz, int(round((bz + 120.0) / 80.0)))
+				if bz == -40.0:
+					_build_gothic_cathedral(bx, bz)
+				else:
+					_build_paris_mansard_block(bx, bz, int(round((bz + 120.0) / 80.0)))
 				continue
 			b_idx += 1
 			var pack_path := "res://assets/building_pack_%d.glb" % ((b_idx % 6) + 1)
@@ -840,6 +1107,9 @@ func _build_open_world() -> void:
 
 	# 4b. Right-Bank Glass Curtain-Wall Skyline Towers (across CastleRiver)
 	_build_right_bank_glass_towers()
+
+	# 4c. Right-Bank Courtyard Apartment Blocks with Varied Green Roofs
+	_build_right_bank_courtyard_apartments()
 
 	# 5. Real 3D Landmarks (Cathedral, Stadium, Airport, Forest Waterfall House, Forest Trees)
 	var landmarks := [
