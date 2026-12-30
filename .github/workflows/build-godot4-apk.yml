@@ -23,7 +23,7 @@ jobs:
 
       - name: Stage GLB Assets and Convert Vehicle Archives
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq assimp-utils blender >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq assimp-utils blender python3-numpy >/dev/null
           mkdir -p assets
           cp -n backup_assets/app/src/main/assets/*.glb assets/ || true
           python3 - << 'PYEOF'
