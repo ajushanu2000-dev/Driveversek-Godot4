@@ -78,6 +78,10 @@ var joy_base: Control
 var joy_knob: Control
 var drive_controls: Control
 var foot_controls: Control
+var settings_panel: PanelContainer
+var lbl_settings_title: Label
+var quality_preset: String = "4K"
+var quality_buttons: Dictionary = {}
 
 func _ready() -> void:
 	_setup_environment()
@@ -87,6 +91,7 @@ func _ready() -> void:
 	_setup_camera()
 	_setup_mobile_hud()
 	_update_control_visibility()
+	_load_graphics_quality()
 
 func _setup_environment() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
@@ -531,7 +536,7 @@ func _setup_mobile_hud() -> void:
 	# Action Buttons (Top-Right)
 	var btn_box := HBoxContainer.new()
 	btn_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	btn_box.offset_left = -460
+	btn_box.offset_left = -572
 	btn_box.offset_top = 14
 	btn_box.offset_right = -16
 	btn_box.offset_bottom = 68
@@ -541,6 +546,34 @@ func _setup_mobile_hud() -> void:
 	_add_action_btn(btn_box, "NEXT CAR", _next_vehicle)
 	_add_action_btn(btn_box, "CAMERA", _cycle_camera)
 	_add_action_btn(btn_box, "TIME +2H", func(): time_of_day_hours = fmod(time_of_day_hours + 2.0, 24.0))
+	_add_action_btn(btn_box, "SETTINGS", _toggle_settings)
+
+	# Graphics Settings Panel (Top-Right, below action buttons)
+	settings_panel = PanelContainer.new()
+	settings_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	settings_panel.offset_left = -380
+	settings_panel.offset_top = 74
+	settings_panel.offset_right = -16
+	settings_panel.offset_bottom = 176
+	settings_panel.visible = false
+	hud_layer.add_child(settings_panel)
+	var svbox := VBoxContainer.new()
+	svbox.add_theme_constant_override("separation", 8)
+	settings_panel.add_child(svbox)
+	lbl_settings_title = Label.new()
+	lbl_settings_title.text = "GRAPHICS QUALITY: 4K"
+	lbl_settings_title.add_theme_font_size_override("font_size", 18)
+	svbox.add_child(lbl_settings_title)
+	var qbox := HBoxContainer.new()
+	qbox.add_theme_constant_override("separation", 8)
+	svbox.add_child(qbox)
+	for qname in ["LOW", "MEDIUM", "HIGH", "4K"]:
+		var qb := Button.new()
+		qb.text = qname
+		qb.custom_minimum_size = Vector2(80, 44)
+		qb.pressed.connect(func(): _apply_graphics_quality(qname, true))
+		qbox.add_child(qb)
+		quality_buttons[qname] = qb
 
 	# On-foot sleek translucent joystick (Bottom-Left)
 	foot_controls = Control.new()
@@ -592,6 +625,93 @@ func _add_hold_btn(parent: Control, txt: String, rect: Rect2, preset: int, cb: C
 	b.button_down.connect(func(): cb.call(true))
 	b.button_up.connect(func(): cb.call(false))
 	parent.add_child(b)
+
+func _toggle_settings() -> void:
+	if settings_panel != null:
+		settings_panel.visible = not settings_panel.visible
+
+func _load_graphics_quality() -> void:
+	var cfg := ConfigFile.new()
+	var saved := "4K"
+	if cfg.load("user://graphics_settings.cfg") == OK:
+		saved = str(cfg.get_value("graphics", "quality", "4K"))
+	_apply_graphics_quality(saved, false)
+
+func _apply_graphics_quality(preset: String, save_cfg: bool) -> void:
+	if not (preset in ["LOW", "MEDIUM", "HIGH", "4K"]):
+		preset = "4K"
+	quality_preset = preset
+	var vp := get_viewport()
+	var env: Environment = world_env.environment if world_env != null else null
+	if preset == "LOW":
+		vp.scaling_3d_scale = 0.65
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		vp.mesh_lod_threshold = 4.0
+		if sun_light != null:
+			sun_light.shadow_enabled = false
+		if env != null:
+			env.glow_enabled = false
+			env.adjustment_enabled = false
+		if camera != null:
+			camera.far = 360.0
+	elif preset == "MEDIUM":
+		vp.scaling_3d_scale = 0.85
+		vp.msaa_3d = Viewport.MSAA_2X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		vp.mesh_lod_threshold = 2.0
+		RenderingServer.directional_shadow_atlas_set_size(1024, true)
+		if sun_light != null:
+			sun_light.shadow_enabled = true
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun_light.directional_shadow_max_distance = 90.0
+		if env != null:
+			env.glow_enabled = true
+			env.glow_bloom = 0.12
+			env.adjustment_enabled = false
+		if camera != null:
+			camera.far = 480.0
+	elif preset == "HIGH":
+		vp.scaling_3d_scale = 1.0
+		vp.msaa_3d = Viewport.MSAA_2X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		vp.mesh_lod_threshold = 1.0
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
+		if sun_light != null:
+			sun_light.shadow_enabled = true
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun_light.directional_shadow_max_distance = 135.0
+		if env != null:
+			env.glow_enabled = true
+			env.glow_bloom = 0.18
+			env.adjustment_enabled = true
+		if camera != null:
+			camera.far = 650.0
+	else:
+		vp.scaling_3d_scale = 1.25
+		vp.msaa_3d = Viewport.MSAA_4X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		vp.mesh_lod_threshold = 0.5
+		RenderingServer.directional_shadow_atlas_set_size(4096, true)
+		if sun_light != null:
+			sun_light.shadow_enabled = true
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun_light.directional_shadow_max_distance = 180.0
+		if env != null:
+			env.glow_enabled = true
+			env.glow_bloom = 0.22
+			env.adjustment_enabled = true
+		if camera != null:
+			camera.far = 850.0
+	if lbl_settings_title != null:
+		lbl_settings_title.text = "GRAPHICS QUALITY: " + preset
+	for qname in quality_buttons.keys():
+		var qb: Button = quality_buttons[qname]
+		qb.text = ("[" + qname + "]") if qname == preset else qname
+	if save_cfg:
+		var cfg := ConfigFile.new()
+		cfg.set_value("graphics", "quality", preset)
+		cfg.save("user://graphics_settings.cfg")
 
 func _toggle_vehicle() -> void:
 	in_vehicle = not in_vehicle
