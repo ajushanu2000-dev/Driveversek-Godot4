@@ -23,7 +23,7 @@ jobs:
 
       - name: Stage GLB Assets and Convert Vehicle Archives
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq assimp-utils >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq assimp-utils blender >/dev/null
           mkdir -p assets
           cp -n backup_assets/app/src/main/assets/*.glb assets/ || true
           python3 - << 'PYEOF'
@@ -34,6 +34,27 @@ jobs:
           os.makedirs(out_dir, exist_ok=True)
 
           def convert_dir_to_glb(extract_dir, out_glb):
+              # 0. Recursively unpack any nested .zip archives (e.g., source/alto.zip)
+              for _ in range(2):
+                  nested_zips = []
+                  for root, _, files in os.walk(extract_dir):
+                      for fn in files:
+                          if fn.lower().endswith(".zip"):
+                              nested_zips.append(os.path.join(root, fn))
+                  if not nested_zips:
+                      break
+                  for nz in nested_zips:
+                      nz_out = nz[:-4] + "_unpacked"
+                      os.makedirs(nz_out, exist_ok=True)
+                      try:
+                          with zipfile.ZipFile(nz, "r") as nzf:
+                              nzf.extractall(nz_out)
+                      except Exception:
+                          pass
+                      try:
+                          os.remove(nz)
+                      except Exception:
+                          pass
               # 1. Check any file with b"glTF" magic (largest first)
               glb_hits = []
               for root, _, files in os.walk(extract_dir):
@@ -166,6 +187,28 @@ jobs:
                               print(f"[RELEASE-MISS] {zname}: no convertible 3D model found")
                   except Exception as e:
                       print(f"[RELEASE-MISS] {zname}: {e}")
+          # Extract Bugatti Chiron Super Sport 300+ from Underground Garage Scene .blend
+          blend_url = "https://github.com/ajushanu2000-dev/Driveversek-Godot4/releases/download/Car-v1/uploads_files_4478463_Underground+Garage+Scene.blend"
+          blend_path = "/tmp/garage.blend"
+          chiron_glb = os.path.join(out_dir, "bugatti_chiron_ss_300.glb")
+          try:
+              subprocess.run(["curl", "-fsSL", "-o", blend_path, blend_url], check=True)
+              b_expr = (
+                  "import bpy, sys; "
+                  "out_p = sys.argv[-1]; "
+                  "bpy.ops.object.select_all(action='DESELECT'); "
+                  "col = bpy.data.collections.get('car'); "
+                  "objs = list(col.all_objects) if col else []; "
+                  "[setattr(o, 'hide_viewport', False) or setattr(o, 'hide_render', False) or o.select_set(True) for o in objs]; "
+                  "bpy.ops.export_scene.gltf(filepath=out_p, export_format='GLB', use_selection=True, export_apply=True)"
+              )
+              r = subprocess.run(["blender", "--background", blend_path, "--python-expr", b_expr, "--", chiron_glb], capture_output=True, text=True)
+              if os.path.exists(chiron_glb) and os.path.getsize(chiron_glb) > 1024:
+                  print(f"[RELEASE-OK] bugatti_chiron_ss_300.glb via blender car collection ({os.path.getsize(chiron_glb)//1024} KB)")
+              else:
+                  print(f"[RELEASE-MISS] bugatti_chiron_ss_300.glb: blender rc={r.returncode} err={r.stderr[-300:]}")
+          except Exception as e:
+              print(f"[RELEASE-ERR] garage.blend: {e}")
           PYEOF
           echo "Total GLB count: $(ls -1 assets/*.glb 2>/dev/null | wc -l)"
           rm -rf backup_assets
