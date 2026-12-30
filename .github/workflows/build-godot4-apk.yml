@@ -1,1 +1,86 @@
+name: Build DriveVerse Godot 4 Vulkan APK
 
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Driveversek-Godot4
+        uses: actions/checkout@v4
+
+      - name: Checkout Backup Repo GLB Assets (Driveversek)
+        uses: actions/checkout@v4
+        with:
+          repository: ajushanu2000-dev/Driveversek
+          path: backup_assets
+          lfs: true
+          fetch-depth: 1
+
+      - name: Stage GLB Assets and Unpack road-hd.zip
+        run: |
+          mkdir -p assets
+          cp -n backup_assets/app/src/main/assets/*.glb assets/ || true
+          if [ -f "backup_assets/app/src/main/assets/road-hd.zip" ]; then
+            mkdir -p /tmp/road_unpack
+            unzip -o backup_assets/app/src/main/assets/road-hd.zip -d /tmp/road_unpack
+            ROAD_GLB=$(find /tmp/road_unpack -type f -name "*.glb" | head -n 1)
+            if [ -n "$ROAD_GLB" ]; then
+              cp "$ROAD_GLB" assets/road_hd.glb
+              echo "Unpacked road-hd.zip -> assets/road_hd.glb"
+            fi
+          fi
+          rm -rf backup_assets /tmp/road_unpack
+          ls -lh assets/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Godot 4.3 and Android Export Templates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download 4.3-stable --repo godotengine/godot -p "Godot_v4.3-stable_linux.x86_64.zip" -D /tmp
+          gh release download 4.3-stable --repo godotengine/godot -p "Godot_v4.3-stable_export_templates.tpz" -D /tmp
+          unzip -q /tmp/Godot_v4.3-stable_linux.x86_64.zip -d /tmp/godot
+          sudo mv /tmp/godot/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q /tmp/Godot_v4.3-stable_export_templates.tpz -d /tmp/templates
+          mv /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          rm -rf /tmp/Godot_v4.3-stable* /tmp/godot /tmp/templates
+
+      - name: Create Debug Keystore and Configure Godot Android SDK
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkey -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.config/godot"
+          cat << EOF > "$HOME/.config/godot/editor_settings-4.3.tres"
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          EOF
+
+      - name: Import GLB Assets and Export ARM64 Vulkan APK
+        run: |
+          mkdir -p build
+          godot --headless --path . --import --quit || true
+          godot --headless --path . --export-debug "Android" build/DriveVerse-Godot4-Vulkan.apk
+          ls -lh build/DriveVerse-Godot4-Vulkan.apk
+
+      - name: Upload DriveVerse-Godot4-Vulkan APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveVerse-Godot4-Vulkan-APK
+          path: build/DriveVerse-Godot4-Vulkan.apk
