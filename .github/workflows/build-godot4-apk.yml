@@ -46,6 +46,13 @@ jobs:
             if [ -n "$found" ]; then
               cp "$found" "assets/${base}.glb"
               echo "Unpacked $(basename "$z") -> assets/${base}.glb"
+            else
+              found_gltf=$(find /tmp/veh_unpack -type f -name "*.gltf" | head -n 1)
+              if [ -n "$found_gltf" ]; then
+                rm -rf "assets/${base}" && mkdir -p "assets/${base}"
+                cp -r /tmp/veh_unpack/* "assets/${base}/"
+                echo "Unpacked GLTF dir $(basename "$z") -> assets/${base}/"
+              fi
             fi
           done
           for d in lb_ferrari_f40.dat kawasaki_ninja_3d.dat; do
@@ -63,7 +70,20 @@ jobs:
               if [ -n "$found" ]; then
                 cp "$found" "assets/${stem}.glb"
                 echo "Unpacked $d -> assets/${stem}.glb"
+              else
+                found_gltf=$(find /tmp/veh_unpack -type f -name "*.gltf" | head -n 1)
+                if [ -n "$found_gltf" ]; then
+                  rm -rf "assets/${stem}" && mkdir -p "assets/${stem}"
+                  cp -r /tmp/veh_unpack/* "assets/${stem}/"
+                  echo "Unpacked GLTF dir $d -> assets/${stem}/"
+                else
+                  echo "$d PK zip has no .glb/.gltf; header:"
+                  xxd -l 16 "$f" || true
+                fi
               fi
+            else
+              echo "$d unknown format; header:"
+              xxd -l 16 "$f" || true
             fi
           done
           rm -rf /tmp/veh_unpack
