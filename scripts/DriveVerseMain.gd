@@ -1,0 +1,673 @@
+extends Node3D
+
+# DriveVerse 4K — Godot 4.3 Mobile Vulkan Open-World Edition
+# Preserves full GLB PBR (Albedo, Normal, Roughness, Metallic, AO, Emissive),
+# 2048x2048 real-time directional sun shadows, ACES Filmic, HDR Bloom, 2x MSAA.
+
+const VEHICLE_FLEET := [
+	{"name": "Lamborghini Aventador", "glb": "res://assets/lamborghini_aventador.glb", "len": 4.78, "w": 2.03, "h": 1.14, "max_spd": 92.0, "accel": 28.0, "is_bus": false},
+	{"name": "Range Rover Sport", "glb": "res://assets/range_rover_sport.glb", "len": 4.95, "w": 2.05, "h": 1.82, "max_spd": 64.0, "accel": 18.0, "is_bus": false},
+	{"name": "Nissan Skyline R34", "glb": "res://assets/nissan_r34_ff.glb", "len": 4.60, "w": 1.78, "h": 1.36, "max_spd": 82.0, "accel": 25.0, "is_bus": false},
+	{"name": "Nissan GT-R Patrol", "glb": "res://assets/nissan_gtr_patrol_2013.glb", "len": 4.69, "w": 1.89, "h": 1.42, "max_spd": 86.0, "accel": 26.0, "is_bus": false},
+	{"name": "Laksana SR2 Coach Bus", "glb": "res://assets/laksana_sr2_bus.glb", "len": 12.00, "w": 2.55, "h": 3.70, "max_spd": 40.0, "accel": 10.0, "is_bus": true},
+	{"name": "Toyota Hilux 2022", "glb": "res://assets/toyota_hilux_2022.glb", "len": 5.33, "w": 1.86, "h": 1.82, "max_spd": 54.0, "accel": 15.0, "is_bus": false},
+	{"name": "Toyota Alphard 2025", "glb": "res://assets/toyota_alphard_2025.glb", "len": 5.01, "w": 1.85, "h": 1.95, "max_spd": 52.0, "accel": 14.0, "is_bus": false},
+	{"name": "Tata Safari 2021", "glb": "res://assets/tata_safari_2021.glb", "len": 4.66, "w": 1.89, "h": 1.79, "max_spd": 52.0, "accel": 14.5, "is_bus": false},
+	{"name": "MG Hector", "glb": "res://assets/mg_hector.glb", "len": 4.70, "w": 1.84, "h": 1.76, "max_spd": 52.0, "accel": 14.5, "is_bus": false},
+	{"name": "Suzuki Swift 2022", "glb": "res://assets/suzuki_swift_2022.glb", "len": 3.85, "w": 1.73, "h": 1.53, "max_spd": 48.0, "accel": 15.0, "is_bus": false},
+	{"name": "City Taxi", "glb": "res://assets/city_taxi.glb", "len": 4.87, "w": 1.85, "h": 1.48, "max_spd": 50.0, "accel": 14.0, "is_bus": false},
+	{"name": "Tata Tiago", "glb": "res://assets/tata_tiago.glb", "len": 3.77, "w": 1.68, "h": 1.54, "max_spd": 45.0, "accel": 13.5, "is_bus": false}
+]
+
+var sun_light: DirectionalLight3D
+var world_env: WorldEnvironment
+var sky_mat: ProceduralSkyMaterial
+var camera: Camera3D
+
+var time_of_day_hours: float = 15.2
+var in_vehicle: bool = true
+var active_vehicle_idx: int = 0
+var camera_mode: int = 0 # 0=Chase, 1=Cockpit, 2=Orbit, 3=BusPassengerSeat
+var cam_yaw_offset: float = 0.0
+var cam_pitch: float = 0.22
+
+var player_body: CharacterBody3D
+var player_visual: Node3D
+var vehicles: Array[Dictionary] = []
+var glb_cache: Dictionary = {}
+
+# Touch & input state
+var joy_vec: Vector2 = Vector2.ZERO
+var joy_touch_id: int = -1
+var look_touch_id: int = -1
+var last_look_pos: Vector2 = Vector2.ZERO
+var gas_pressed: bool = false
+var brake_pressed: bool = false
+var steer_left_pressed: bool = false
+var steer_right_pressed: bool = false
+
+# HUD labels
+var hud_layer: CanvasLayer
+var lbl_stats: Label
+var lbl_speed: Label
+var lbl_clock: Label
+var lbl_car: Label
+var joy_base: Control
+var joy_knob: Control
+var drive_controls: Control
+var foot_controls: Control
+
+func _ready() -> void:
+	_setup_environment()
+	_build_open_world()
+	_spawn_vehicles()
+	_spawn_player()
+	_setup_camera()
+	_setup_mobile_hud()
+	_update_control_visibility()
+
+func _setup_environment() -> void:
+	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.18, 0.44, 0.82)
+	sky_mat.sky_horizon_color = Color(0.68, 0.82, 0.96)
+	sky_mat.ground_bottom_color = Color(0.14, 0.16, 0.18)
+	sky_mat.ground_horizon_color = Color(0.55, 0.64, 0.72)
+	sky_mat.sun_angle_max = 28.0
+	sky_mat.sun_curve = 0.08
+
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.75
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.18
+	env.glow_hdr_threshold = 1.1
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 150.0
+	env.fog_depth_end = 520.0
+	env.fog_aerial_perspective = 0.6
+
+	world_env = WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
+
+	sun_light = DirectionalLight3D.new()
+	sun_light.light_energy = 1.65
+	sun_light.shadow_enabled = true
+	sun_light.shadow_bias = 0.04
+	sun_light.shadow_normal_bias = 1.2
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.directional_shadow_max_distance = 135.0
+	sun_light.directional_shadow_blend_splits = true
+	add_child(sun_light)
+
+func _load_glb_normalized(path: String, target_size: Vector3) -> Node3D:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = glb_cache.get(path, null)
+	if packed == null:
+		packed = ResourceLoader.load(path) as PackedScene
+		if packed == null:
+			return null
+		glb_cache[path] = packed
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return null
+	var aabb := _compute_mesh_aabb(inst)
+	if aabb.size.length() > 0.001:
+		var scale_f: float = target_size.z / maxf(0.01, aabb.size.z)
+		if target_size.z <= 0.01:
+			scale_f = target_size.y / maxf(0.01, aabb.size.y)
+		inst.scale = Vector3.ONE * scale_f
+		var center := aabb.get_center() * scale_f
+		var min_y := aabb.position.y * scale_f
+		inst.position = Vector3(-center.x, -min_y, -center.z)
+	return inst
+
+func _compute_mesh_aabb(node: Node) -> AABB:
+	var combined := AABB()
+	var has_any := false
+	for child in node.get_children():
+		if child is MeshInstance3D and child.mesh != null:
+			var b: AABB = child.mesh.get_aabb()
+			if not has_any:
+				combined = b
+				has_any = true
+			else:
+				combined = combined.merge(b)
+		var sub := _compute_mesh_aabb(child)
+		if sub.size.length() > 0.001:
+			combined = sub if not has_any else combined.merge(sub)
+			has_any = true
+	return combined
+
+func _make_box(pos: Vector3, sz: Vector3, col: Color, rough: float = 0.78, metal: float = 0.02, solid: bool = true, yaw: float = 0.0) -> Node3D:
+	var holder: Node3D = StaticBody3D.new() if solid else Node3D.new()
+	holder.position = pos
+	holder.rotation.y = yaw
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = rough
+	mat.metallic = metal
+	bm.material = mat
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	holder.add_child(mi)
+	if solid:
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = sz
+		cs.shape = shape
+		holder.add_child(cs)
+	add_child(holder)
+	return holder
+
+func _make_gable_prism(pos: Vector3, sz: Vector3, col: Color, rough: float = 0.82, yaw: float = 0.0) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hx := sz.x * 0.5
+	var hy := sz.y * 0.5
+	var hz := sz.z * 0.5
+	# East & West triangle gable walls
+	var tris := [
+		[Vector3(hx, -hy, -hz), Vector3(hx, -hy, hz), Vector3(hx, hy, 0.0)],
+		[Vector3(-hx, -hy, hz), Vector3(-hx, -hy, -hz), Vector3(-hx, hy, 0.0)],
+		# South slope (+Z)
+		[Vector3(-hx, -hy, hz), Vector3(hx, -hy, hz), Vector3(hx, hy, 0.0)],
+		[Vector3(-hx, -hy, hz), Vector3(hx, hy, 0.0), Vector3(-hx, hy, 0.0)],
+		# North slope (-Z)
+		[Vector3(hx, -hy, -hz), Vector3(-hx, -hy, -hz), Vector3(-hx, hy, 0.0)],
+		[Vector3(hx, -hy, -hz), Vector3(-hx, hy, 0.0), Vector3(hx, hy, 0.0)]
+	]
+	for t in tris:
+		var n: Vector3 = (t[1] - t[0]).cross(t[2] - t[0]).normalized()
+		st.set_normal(n)
+		for v in t:
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = rough
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation.y = yaw
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+	return mi
+
+func _build_open_world() -> void:
+	# 1. Continuous Ground Plane (solid)
+	_make_box(Vector3(0, -0.5, 0), Vector3(4000, 1.0, 4000), Color(0.24, 0.34, 0.19), 0.92, 0.0, true)
+
+	# 2. Downtown 5x5 Dry Asphalt Avenues (using road_hd.glb if present, else crisp dry asphalt) + Solid Raised Sidewalks
+	var has_road_glb := ResourceLoader.exists("res://assets/road_hd.glb")
+	for i in range(-2, 3):
+		var c := float(i) * 80.0
+		# Road collision & base surface
+		_make_box(Vector3(c, 0.02, 0), Vector3(16.0, 0.08, 420.0), Color(0.11, 0.115, 0.125), 0.85, 0.0, true)
+		_make_box(Vector3(0, 0.02, c), Vector3(420.0, 0.08, 16.0), Color(0.11, 0.115, 0.125), 0.85, 0.0, true)
+		if has_road_glb:
+			for seg in range(-6, 7):
+				var t_ns := _load_glb_normalized("res://assets/road_hd.glb", Vector3(16.0, 0.16, 32.0))
+				if t_ns != null:
+					var wrap_ns := Node3D.new()
+					wrap_ns.position = Vector3(c, 0.06, float(seg) * 32.0)
+					wrap_ns.add_child(t_ns)
+					add_child(wrap_ns)
+				var t_ew := _load_glb_normalized("res://assets/road_hd.glb", Vector3(16.0, 0.16, 32.0))
+				if t_ew != null:
+					var wrap_ew := Node3D.new()
+					wrap_ew.position = Vector3(float(seg) * 32.0, 0.065, c)
+					wrap_ew.rotation.y = PI * 0.5
+					wrap_ew.add_child(t_ew)
+					add_child(wrap_ew)
+		# Solid raised sidewalks (0.26m tall — cars & Lucia climb solidly onto them!)
+		for side in [-1, 1]:
+			var off := float(side) * 10.2
+			_make_box(Vector3(c + off, 0.13, 0), Vector3(3.8, 0.26, 420.0), Color(0.64, 0.65, 0.67), 0.84, 0.0, true)
+			_make_box(Vector3(0, 0.13, c + off), Vector3(420.0, 0.26, 3.8), Color(0.64, 0.65, 0.67), 0.84, 0.0, true)
+
+	# 3. Downtown Skyscrapers (real building_pack_1..6.glb with solid collision!)
+	var b_idx := 0
+	for bx in [-120.0, -40.0, 40.0, 120.0]:
+		for bz in [-120.0, -40.0, 40.0, 120.0]:
+			if bx == 40.0 and bz == -40.0:
+				continue
+			b_idx += 1
+			var pack_path := "res://assets/building_pack_%d.glb" % ((b_idx % 6) + 1)
+			var bh := 28.0 + float((b_idx * 11) % 34)
+			var b_node := _load_glb_normalized(pack_path, Vector3(26.0, bh, 26.0))
+			if b_node != null:
+				var wrap := StaticBody3D.new()
+				wrap.position = Vector3(bx, 0.0, bz)
+				wrap.add_child(b_node)
+				var cs := CollisionShape3D.new()
+				var sh := BoxShape3D.new()
+				sh.size = Vector3(24.0, bh, 24.0)
+				cs.shape = sh
+				cs.position.y = bh * 0.5
+				wrap.add_child(cs)
+				add_child(wrap)
+			else:
+				_make_box(Vector3(bx, bh * 0.5, bz), Vector3(24.0, bh, 24.0), Color(0.45, 0.50, 0.58), 0.45, 0.2, true)
+
+	# 4. CastleRiver Water & Old Town Left-Bank Gable-Roof Waterfront
+	var river_mat := StandardMaterial3D.new()
+	river_mat.albedo_color = Color(0.08, 0.32, 0.46, 0.88)
+	river_mat.roughness = 0.08
+	river_mat.metallic = 0.15
+	river_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var river_mi := MeshInstance3D.new()
+	var river_plane := BoxMesh.new()
+	river_plane.size = Vector3(70.0, 0.2, 440.0)
+	river_plane.material = river_mat
+	river_mi.mesh = river_plane
+	river_mi.position = Vector3(230.0, -0.05, 0.0)
+	add_child(river_mi)
+
+	# Old Town Waterfront (4 blocks along x=179.4, stone quay wall at x=193.6)
+	var wall_colors := [
+		Color(0.76, 0.24, 0.20), # Red
+		Color(0.88, 0.72, 0.26), # Yellow
+		Color(0.28, 0.54, 0.36), # Green
+		Color(0.86, 0.46, 0.20), # Orange
+		Color(0.91, 0.89, 0.84)  # White
+	]
+	var roof_colors := [Color(0.64, 0.21, 0.14), Color(0.24, 0.31, 0.40)]
+	var block_starts := [-147.0, -67.0, 13.0, 93.0]
+	for b in range(block_starts.size()):
+		var z0: float = block_starts[b]
+		_make_box(Vector3(193.6, 0.75, z0 + 27.0), Vector3(2.0, 1.6, 54.0), Color(0.54, 0.53, 0.50), 0.88, 0.0, true)
+		_make_box(Vector3(189.0, 0.08, z0 + 27.0), Vector3(7.2, 0.16, 54.0), Color(0.60, 0.58, 0.55), 0.86, 0.0, true)
+		for h in range(8):
+			var hz: float = z0 + 3.375 + float(h) * 6.75
+			var floors: int = 3 + ((b * 7 + h * 3) % 3)
+			var wall_h: float = float(floors) * 3.15
+			var roof_h: float = 3.8 + float(h % 3) * 0.65
+			var wcol: Color = wall_colors[(b * 8 + h) % wall_colors.size()]
+			var rcol: Color = roof_colors[(b + h) % 2]
+			_make_box(Vector3(179.4, wall_h * 0.5, hz), Vector3(11.2, wall_h, 6.65), wcol, 0.82, 0.0, true)
+			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5, hz), Vector3(11.34, roof_h, 6.55), wcol, 0.82)
+			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5 + 0.16, hz), Vector3(11.95, roof_h + 0.28, 7.12), rcol, 0.76)
+			if h % 2 == 0:
+				_make_box(Vector3(178.0, wall_h + roof_h * 0.72, hz + 1.8), Vector3(0.9, 2.2, 0.9), Color(0.58, 0.28, 0.22), 0.88, 0.0, false)
+				_make_gable_prism(Vector3(181.2, wall_h + roof_h * 0.42, hz - 1.6), Vector3(2.2, 1.5, 1.7), rcol, 0.78, PI * 0.5)
+
+	# 5. Real 3D Landmarks (Cathedral, Stadium, Airport, Forest Waterfall House, Forest Trees)
+	var landmarks := [
+		{"glb": "res://assets/cathedral_mc.glb", "pos": Vector3(335.0, 0.0, 0.0), "size": Vector3(44.0, 34.0, 28.0)},
+		{"glb": "res://assets/modern_stadium.glb", "pos": Vector3(340.0, 0.0, -220.0), "size": Vector3(120.0, 26.0, 94.0)},
+		{"glb": "res://assets/international_airport.glb", "pos": Vector3(-525.0, 0.0, 200.0), "size": Vector3(120.0, 32.0, 180.0)},
+		{"glb": "res://assets/boeing_c17b_globemaster.glb", "pos": Vector3(-420.0, 0.0, 190.0), "size": Vector3(50.0, 16.0, 52.0)},
+		{"glb": "res://assets/forest_waterfall_house (1).glb", "pos": Vector3(95.0, 0.0, 505.0), "size": Vector3(110.0, 22.0, 110.0)}
+	]
+	for lm in landmarks:
+		var lnode := _load_glb_normalized(lm["glb"], lm["size"])
+		if lnode != null:
+			var lwrap := Node3D.new()
+			lwrap.position = lm["pos"]
+			lwrap.add_child(lnode)
+			add_child(lwrap)
+
+	# 6. Northern Always-Wet Glistening Mountains + Real 3D Forest Trees with Solid Trunk Colliders
+	for m in range(18):
+		var mx := -460.0 + float(m) * 56.0
+		if absf(mx) < 55.0:
+			continue
+		var mz := -390.0 - float((m * 37) % 180)
+		var mh := 24.0 + float((m * 19) % 34)
+		_make_gable_prism(Vector3(mx, mh * 0.5, mz), Vector3(68.0, mh, 62.0), Color(0.18, 0.22, 0.24), 0.16, float(m) * 0.5)
+	for t in range(14):
+		var tx := -260.0 + float(t) * 40.0
+		if absf(tx) < 34.0:
+			continue
+		var tz := -320.0 - float((t * 29) % 140)
+		var fnode := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(22.0, 16.0, 22.0))
+		if fnode != null:
+			var twrap := StaticBody3D.new()
+			twrap.position = Vector3(tx, 0.0, tz)
+			twrap.add_child(fnode)
+			var cs := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.65
+			cyl.height = 10.0
+			cs.shape = cyl
+			cs.position.y = 5.0
+			twrap.add_child(cs)
+			add_child(twrap)
+
+func _spawn_vehicles() -> void:
+	for i in range(VEHICLE_FLEET.size()):
+		var spec: Dictionary = VEHICLE_FLEET[i]
+		var body := CharacterBody3D.new()
+		body.position = Vector3(float(i % 4) * 7.5 - 10.0, 0.4, 8.0 + float(i / 4) * 14.0)
+		if i == 0:
+			body.position = Vector3(0.0, 0.4, 4.0)
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = Vector3(spec["w"], spec["h"], spec["len"])
+		cs.shape = sh
+		cs.position.y = spec["h"] * 0.5
+		body.add_child(cs)
+		var vis := _load_glb_normalized(spec["glb"], Vector3(spec["w"], spec["h"], spec["len"]))
+		if vis != null:
+			body.add_child(vis)
+		add_child(body)
+		vehicles.append({
+			"body": body,
+			"spec": spec,
+			"speed": 0.0,
+			"steer": 0.0
+		})
+
+func _spawn_player() -> void:
+	player_body = CharacterBody3D.new()
+	player_body.position = Vector3(4.0, 0.5, 4.0)
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.36
+	cap.height = 1.72
+	cs.shape = cap
+	cs.position.y = 0.86
+	player_body.add_child(cs)
+	player_visual = _load_glb_normalized("res://assets/lucia.glb", Vector3(0.65, 1.72, 0.55))
+	if player_visual != null:
+		player_body.add_child(player_visual)
+	player_body.visible = not in_vehicle
+	add_child(player_body)
+
+func _setup_camera() -> void:
+	camera = Camera3D.new()
+	camera.fov = 62.0
+	camera.near = 0.25
+	camera.far = 650.0
+	camera.current = true
+	add_child(camera)
+
+func _setup_mobile_hud() -> void:
+	hud_layer = CanvasLayer.new()
+	add_child(hud_layer)
+
+	# Top bar: Clock, Car Name, Speed, Live FPS & Draw Calls
+	var top_panel := PanelContainer.new()
+	top_panel.position = Vector2(16, 14)
+	hud_layer.add_child(top_panel)
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 18)
+	top_panel.add_child(hbox)
+	lbl_car = Label.new()
+	lbl_speed = Label.new()
+	lbl_clock = Label.new()
+	lbl_stats = Label.new()
+	for l in [lbl_car, lbl_speed, lbl_clock, lbl_stats]:
+		l.add_theme_font_size_override("font_size", 18)
+		hbox.add_child(l)
+
+	# Action Buttons (Top-Right)
+	var btn_box := HBoxContainer.new()
+	btn_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	btn_box.offset_left = -460
+	btn_box.offset_top = 14
+	btn_box.offset_right = -16
+	btn_box.offset_bottom = 68
+	btn_box.add_theme_constant_override("separation", 10)
+	hud_layer.add_child(btn_box)
+	_add_action_btn(btn_box, "CAR/FOOT", _toggle_vehicle)
+	_add_action_btn(btn_box, "NEXT CAR", _next_vehicle)
+	_add_action_btn(btn_box, "CAMERA", _cycle_camera)
+	_add_action_btn(btn_box, "TIME +2H", func(): time_of_day_hours = fmod(time_of_day_hours + 2.0, 24.0))
+
+	# On-foot sleek translucent joystick (Bottom-Left)
+	foot_controls = Control.new()
+	foot_controls.set_anchors_preset(Control.PRESET_FULL_RECT)
+	foot_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(foot_controls)
+	joy_base = ColorRect.new()
+	joy_base.color = Color(0.08, 0.11, 0.16, 0.45)
+	joy_base.size = Vector2(150, 150)
+	joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	joy_base.offset_left = 42
+	joy_base.offset_top = -195
+	joy_base.offset_right = 192
+	joy_base.offset_bottom = -45
+	joy_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	foot_controls.add_child(joy_base)
+	joy_knob = ColorRect.new()
+	joy_knob.color = Color(0.95, 0.97, 1.0, 0.85)
+	joy_knob.size = Vector2(54, 54)
+	joy_knob.position = Vector2(48, 48)
+	joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joy_base.add_child(joy_knob)
+
+	# Driving Pedals & Steering (Bottom-Left & Bottom-Right)
+	drive_controls = Control.new()
+	drive_controls.set_anchors_preset(Control.PRESET_FULL_RECT)
+	drive_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(drive_controls)
+	_add_hold_btn(drive_controls, "◀", Rect2(36, -145, 96, 96), Control.PRESET_BOTTOM_LEFT, func(d): steer_left_pressed = d)
+	_add_hold_btn(drive_controls, "▶", Rect2(148, -145, 96, 96), Control.PRESET_BOTTOM_LEFT, func(d): steer_right_pressed = d)
+	_add_hold_btn(drive_controls, "BRAKE", Rect2(-248, -145, 100, 96), Control.PRESET_BOTTOM_RIGHT, func(d): brake_pressed = d)
+	_add_hold_btn(drive_controls, "GAS", Rect2(-132, -165, 100, 116), Control.PRESET_BOTTOM_RIGHT, func(d): gas_pressed = d)
+
+func _add_action_btn(parent: Control, txt: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(102, 46)
+	b.pressed.connect(cb)
+	parent.add_child(b)
+
+func _add_hold_btn(parent: Control, txt: String, rect: Rect2, preset: int, cb: Callable) -> void:
+	var b := Button.new()
+	b.text = txt
+	b.set_anchors_preset(preset)
+	b.offset_left = rect.position.x
+	b.offset_top = rect.position.y
+	b.offset_right = rect.position.x + rect.size.x
+	b.offset_bottom = rect.position.y + rect.size.y
+	b.button_down.connect(func(): cb.call(true))
+	b.button_up.connect(func(): cb.call(false))
+	parent.add_child(b)
+
+func _toggle_vehicle() -> void:
+	in_vehicle = not in_vehicle
+	player_body.visible = not in_vehicle
+	if not in_vehicle:
+		var vb: CharacterBody3D = vehicles[active_vehicle_idx]["body"]
+		player_body.position = vb.position + Vector3(2.4, 0.4, 0.0)
+	_update_control_visibility()
+
+func _next_vehicle() -> void:
+	active_vehicle_idx = (active_vehicle_idx + 1) % vehicles.size()
+	in_vehicle = true
+	player_body.visible = false
+	camera_mode = 0
+	_update_control_visibility()
+
+func _cycle_camera() -> void:
+	var max_modes: int = 4 if vehicles[active_vehicle_idx]["spec"]["is_bus"] else 3
+	camera_mode = (camera_mode + 1) % max_modes
+
+func _update_control_visibility() -> void:
+	if drive_controls:
+		drive_controls.visible = in_vehicle
+	if foot_controls:
+		foot_controls.visible = not in_vehicle
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var pos: Vector2 = event.position
+		var joy_rect := joy_base.get_global_rect().grow(30.0)
+		if event.pressed:
+			if not in_vehicle and joy_touch_id == -1 and joy_rect.has_point(pos):
+				joy_touch_id = event.index
+				_update_joy(pos)
+			elif look_touch_id == -1 and pos.y > 90.0:
+				look_touch_id = event.index
+				last_look_pos = pos
+		else:
+			if event.index == joy_touch_id:
+				joy_touch_id = -1
+				joy_vec = Vector2.ZERO
+				joy_knob.position = Vector2(48, 48)
+			elif event.index == look_touch_id:
+				look_touch_id = -1
+	elif event is InputEventScreenDrag:
+		if event.index == joy_touch_id:
+			_update_joy(event.position)
+		elif event.index == look_touch_id:
+			var delta: Vector2 = event.position - last_look_pos
+			last_look_pos = event.position
+			cam_yaw_offset -= delta.x * 0.005
+			cam_pitch = clampf(cam_pitch + delta.y * 0.004, -0.25, 1.05)
+
+func _update_joy(pos: Vector2) -> void:
+	var center := joy_base.get_global_rect().get_center()
+	var diff := pos - center
+	var max_r := 62.0
+	if diff.length() > max_r:
+		diff = diff.normalized() * max_r
+	joy_vec = diff / max_r
+	joy_knob.position = Vector2(48, 48) + diff * 0.75
+
+func _physics_process(delta: float) -> void:
+	_update_day_night(delta)
+	if in_vehicle:
+		_step_vehicle(delta)
+	else:
+		_step_player(delta)
+	_update_camera(delta)
+	_update_hud()
+
+func _update_day_night(delta: float) -> void:
+	time_of_day_hours = fmod(time_of_day_hours + delta * 0.035, 24.0)
+	var sun_angle := (time_of_day_hours - 6.0) * (TAU / 24.0)
+	var pitch := -sin(sun_angle) * 1.15
+	sun_light.rotation = Vector3(pitch, sun_angle * 0.5 + 0.6, 0.0)
+	var day_f := clampf(sin(sun_angle) * 1.4, 0.0, 1.0)
+	var sunset_f := clampf(1.0 - absf(sin(sun_angle) - 0.15) * 4.0, 0.0, 1.0)
+	sun_light.light_energy = lerpf(0.18, 1.75, day_f)
+	sun_light.light_color = Color(1.0, 0.96, 0.90).lerp(Color(1.0, 0.54, 0.24), sunset_f)
+	sky_mat.sky_top_color = Color(0.03, 0.05, 0.12).lerp(Color(0.18, 0.44, 0.82), day_f)
+	sky_mat.sky_horizon_color = Color(0.06, 0.09, 0.18).lerp(Color(0.68, 0.82, 0.96), day_f).lerp(Color(0.98, 0.56, 0.28), sunset_f * 0.8)
+
+func _step_vehicle(delta: float) -> void:
+	var v: Dictionary = vehicles[active_vehicle_idx]
+	var body: CharacterBody3D = v["body"]
+	var spec: Dictionary = v["spec"]
+	var throttle := (1.0 if (gas_pressed or Input.is_key_pressed(KEY_W)) else 0.0) - (1.0 if (brake_pressed or Input.is_key_pressed(KEY_S)) else 0.0)
+	var steer_in := (1.0 if (steer_left_pressed or Input.is_key_pressed(KEY_A)) else 0.0) - (1.0 if (steer_right_pressed or Input.is_key_pressed(KEY_D)) else 0.0)
+	var spd: float = v["speed"]
+	if throttle > 0.0:
+		spd = minf(spec["max_spd"], spd + spec["accel"] * delta)
+	elif throttle < 0.0:
+		spd = maxf(-16.0, spd - spec["accel"] * 1.4 * delta)
+	else:
+		spd = move_toward(spd, 0.0, 10.0 * delta)
+	# Water buoyancy & drag in CastleRiver
+	var in_water := body.position.x > 195.0 and body.position.x < 265.0 and absf(body.position.z) < 220.0
+	if in_water:
+		spd *= exp(-delta * 2.5)
+	if absf(spd) > 0.4:
+		var turn_sign := 1.0 if spd >= 0.0 else -1.0
+		body.rotation.y += steer_in * turn_sign * 1.85 * delta * clampf(absf(spd) / 14.0, 0.25, 1.0)
+	var fwd := Vector3(sin(body.rotation.y), 0.0, cos(body.rotation.y))
+	body.velocity.x = fwd.x * spd
+	body.velocity.z = fwd.z * spd
+	body.velocity.y = (0.0 - body.position.y) * 4.0 if in_water else (body.velocity.y - 18.0 * delta)
+	if body.is_on_floor() and not in_water:
+		body.velocity.y = -0.5
+	body.move_and_slide()
+	if body.get_slide_collision_count() > 0:
+		for c_idx in range(body.get_slide_collision_count()):
+			var col := body.get_slide_collision(c_idx)
+			if absf(col.get_normal().y) < 0.55 and absf(spd) > 6.0:
+				spd *= -0.25
+				break
+	v["speed"] = spd
+
+func _step_player(delta: float) -> void:
+	var kb := Vector2(
+		(1.0 if Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_key_pressed(KEY_A) else 0.0),
+		(1.0 if Input.is_key_pressed(KEY_S) else 0.0) - (1.0 if Input.is_key_pressed(KEY_W) else 0.0)
+	)
+	var stick := joy_vec if joy_vec.length() > 0.06 else kb
+	var cam_yaw := player_body.rotation.y + cam_yaw_offset
+	var fwd := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw))
+	var right := Vector3(-cos(cam_yaw), 0.0, sin(cam_yaw))
+	# Up on joystick (stick.y < 0) ALWAYS moves forward away from camera!
+	var move_dir := fwd * (-stick.y) + right * stick.x
+	if move_dir.length() > 0.05:
+		var dir := move_dir.normalized()
+		player_body.velocity.x = dir.x * 5.8
+		player_body.velocity.z = dir.z * 5.8
+		var target_yaw := atan2(dir.x, dir.z)
+		var diff := wrapf(target_yaw - player_body.rotation.y, -PI, PI)
+		var step_turn := diff * clampf(delta * 10.0, 0.0, 1.0)
+		player_body.rotation.y += step_turn
+		cam_yaw_offset -= step_turn
+	else:
+		player_body.velocity.x = move_toward(player_body.velocity.x, 0.0, 18.0 * delta)
+		player_body.velocity.z = move_toward(player_body.velocity.z, 0.0, 18.0 * delta)
+	player_body.velocity.y = -0.5 if player_body.is_on_floor() else (player_body.velocity.y - 18.0 * delta)
+	player_body.move_and_slide()
+
+func _update_camera(delta: float) -> void:
+	if in_vehicle:
+		var v: Dictionary = vehicles[active_vehicle_idx]
+		var body: CharacterBody3D = v["body"]
+		var spec: Dictionary = v["spec"]
+		var spd_kmh: float = absf(v["speed"]) * 3.6
+		camera.fov = lerpf(camera.fov, clampf(62.0 + (spd_kmh - 40.0) * 0.06, 62.0, 74.0), delta * 4.0)
+		var yaw := body.rotation.y + cam_yaw_offset
+		if camera_mode == 1: # Cockpit / Hood
+			var eye := body.position + Vector3(sin(body.rotation.y) * spec["len"] * 0.14, spec["h"] * 0.78, cos(body.rotation.y) * spec["len"] * 0.14)
+			camera.position = eye
+			camera.look_at(eye + Vector3(sin(yaw) * cos(cam_pitch), -sin(cam_pitch), cos(yaw) * cos(cam_pitch)), Vector3.UP)
+		elif camera_mode == 3 and spec["is_bus"]: # Bus Passenger Seat View
+			var cy := cos(body.rotation.y)
+			var sy := sin(body.rotation.y)
+			var lx := -0.78
+			var lz := 0.55
+			var seat := body.position + Vector3(lx * cy + lz * sy, spec["h"] * 0.64, -lx * sy + lz * cy)
+			camera.position = seat
+			camera.look_at(seat + Vector3(sin(yaw) * cos(cam_pitch), -sin(cam_pitch), cos(yaw) * cos(cam_pitch)), Vector3.UP)
+		else:
+			var dist := maxf(6.8, spec["len"] * (1.72 if camera_mode == 2 else 1.32))
+			var height := maxf(2.5, spec["h"] * 1.42)
+			var target := body.position + Vector3(0.0, spec["h"] * 0.62, 0.0)
+			var desired := target + Vector3(-sin(yaw) * cos(cam_pitch) * dist, height + sin(cam_pitch) * dist * 0.45, -cos(yaw) * cos(cam_pitch) * dist)
+			desired.y = maxf(desired.y, 0.9)
+			camera.position = camera.position.lerp(desired, clampf(delta * 7.5, 0.0, 1.0))
+			camera.look_at(target, Vector3.UP)
+	else:
+		var yaw := player_body.rotation.y + cam_yaw_offset
+		var target := player_body.position + Vector3(0.0, 1.45, 0.0)
+		var desired := target + Vector3(-sin(yaw) * cos(cam_pitch) * 4.6, 1.4 + sin(cam_pitch) * 3.0, -cos(yaw) * cos(cam_pitch) * 4.6)
+		desired.y = maxf(desired.y, 0.85)
+		camera.position = camera.position.lerp(desired, clampf(delta * 8.0, 0.0, 1.0))
+		camera.look_at(target, Vector3.UP)
+
+func _update_hud() -> void:
+	var v: Dictionary = vehicles[active_vehicle_idx]
+	var spd_kmh: float = absf(v["speed"]) * 3.6 if in_vehicle else Vector2(player_body.velocity.x, player_body.velocity.z).length() * 3.6
+	lbl_car.text = v["spec"]["name"] if in_vehicle else "Lucia (On Foot)"
+	lbl_speed.text = "%d km/h" % int(round(spd_kmh))
+	var hh := int(time_of_day_hours) % 24
+	var mm := int((time_of_day_hours - floor(time_of_day_hours)) * 60.0)
+	lbl_clock.text = "%02d:%02d" % [hh, mm]
+	var dc := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	var prims := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	lbl_stats.text = "%d FPS | DC %d | %.1fk Δ" % [Engine.get_frames_per_second(), dc, float(prims) / 1000.0]
