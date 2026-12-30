@@ -500,6 +500,196 @@ func _build_paris_mansard_block(cx: float, cz: float, block_idx: int) -> void:
 		_make_box(Vector3(ch_x, roof_top_y + 3.45, ch_z - 0.35), Vector3(0.32, 0.52, 0.32), Color(0.68, 0.36, 0.24), 0.86, 0.0, false)
 		_make_box(Vector3(ch_x, roof_top_y + 3.45, ch_z + 0.35), Vector3(0.32, 0.52, 0.32), Color(0.68, 0.36, 0.24), 0.86, 0.0, false)
 		
+func _make_curtain_wall_material(tint_shift: float = 0.0) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+uniform float tint_shift = 0.0;
+varying vec3 v_world_pos;
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	// Smooth blue and green glass curtain-wall panels from street to roof
+	float floor_h = 3.6;
+	float fy = fract(v_world_pos.y / floor_h);
+	float floor_id = floor(v_world_pos.y / floor_h);
+	float horiz_coord = (v_world_pos.x + v_world_pos.z) * 0.42;
+	float fx = fract(horiz_coord);
+	float col_id = floor(horiz_coord);
+
+	// Thin crisp white horizontal line at every floor + ultra-fine vertical seam
+	bool is_floor_line = (fy < 0.065 || fy > 0.965);
+	bool is_mullion = (fx < 0.032);
+
+	float panel_seed = fract(sin(dot(vec2(col_id, floor_id), vec2(12.9898, 78.233))) * 43758.5453);
+	vec3 blue_glass = vec3(0.14, 0.42, 0.68);
+	vec3 green_glass = vec3(0.12, 0.48, 0.46);
+	vec3 panel_col = mix(blue_glass, green_glass, clamp(panel_seed * 0.85 + tint_shift, 0.0, 1.0));
+	// Subtle sky & cloud reflection band across the smooth glass skin
+	float cloud_band = sin(v_world_pos.y * 0.09 + horiz_coord * 0.35) * 0.5 + 0.5;
+	vec3 sky_tint = mix(vec3(0.42, 0.68, 0.94), vec3(0.92, 0.95, 0.98), smoothstep(0.55, 0.95, cloud_band));
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 glass_albedo = mix(panel_col, sky_tint, 0.25 + 0.55 * fres);
+
+	if (is_floor_line) {
+		ALBEDO = vec3(0.94, 0.96, 0.98);
+		ROUGHNESS = 0.22;
+		METALLIC = 0.25;
+	} else if (is_mullion) {
+		ALBEDO = vec3(0.76, 0.82, 0.88);
+		ROUGHNESS = 0.25;
+		METALLIC = 0.55;
+	} else {
+		ALBEDO = glass_albedo;
+		ROUGHNESS = 0.05;
+		METALLIC = 0.82;
+		CLEARCOAT = 1.0;
+		CLEARCOAT_ROUGHNESS = 0.03;
+	}
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = sh
+	smat.set_shader_parameter("tint_shift", tint_shift)
+	return smat
+
+func _add_glass_tower_mesh(pos: Vector3, mesh: Mesh, mat: Material, col_size: Vector3) -> void:
+	var holder := StaticBody3D.new()
+	holder.position = pos
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	holder.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = col_size
+	cs.shape = sh
+	cs.position.y = col_size.y * 0.5
+	holder.add_child(cs)
+	add_child(holder)
+
+func _make_twisted_tower_mesh(w: float, d: float, h: float, total_twist_rad: float, steps: int = 24) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := w * 0.5
+	var hd := d * 0.5
+	var corners := [Vector2(-hw, -hd), Vector2(hw, -hd), Vector2(hw, hd), Vector2(-hw, hd)]
+	for s in range(steps):
+		var t0 := float(s) / float(steps)
+		var t1 := float(s + 1) / float(steps)
+		var y0 := t0 * h
+		var y1 := t1 * h
+		var a0 := t0 * total_twist_rad
+		var a1 := t1 * total_twist_rad
+		var sc0 := lerpf(1.0, 0.84, t0)
+		var sc1 := lerpf(1.0, 0.84, t1)
+		for f in range(4):
+			var c0: Vector2 = corners[f]
+			var c1: Vector2 = corners[(f + 1) % 4]
+			var p00 := Vector3(c0.x * cos(a0) - c0.y * sin(a0), y0, c0.x * sin(a0) + c0.y * cos(a0)) * Vector3(sc0, 1.0, sc0)
+			var p10 := Vector3(c1.x * cos(a0) - c1.y * sin(a0), y0, c1.x * sin(a0) + c1.y * cos(a0)) * Vector3(sc0, 1.0, sc0)
+			var p11 := Vector3(c1.x * cos(a1) - c1.y * sin(a1), y1, c1.x * sin(a1) + c1.y * cos(a1)) * Vector3(sc1, 1.0, sc1)
+			var p01 := Vector3(c0.x * cos(a1) - c0.y * sin(a1), y1, c0.x * sin(a1) + c0.y * cos(a1)) * Vector3(sc1, 1.0, sc1)
+			var n := (p10 - p00).cross(p11 - p00).normalized()
+			st.set_normal(n)
+			st.add_vertex(p00)
+			st.add_vertex(p10)
+			st.add_vertex(p11)
+			st.set_normal(n)
+			st.add_vertex(p00)
+			st.add_vertex(p11)
+			st.add_vertex(p01)
+	# Flat roof cap
+	var atop := total_twist_rad
+	var sct := 0.84
+	var top_pts := []
+	for f in range(4):
+		var c: Vector2 = corners[f]
+		top_pts.append(Vector3((c.x * cos(atop) - c.y * sin(atop)) * sct, h, (c.x * sin(atop) + c.y * cos(atop)) * sct))
+	st.set_normal(Vector3.UP)
+	st.add_vertex(top_pts[0]); st.add_vertex(top_pts[1]); st.add_vertex(top_pts[2])
+	st.add_vertex(top_pts[0]); st.add_vertex(top_pts[2]); st.add_vertex(top_pts[3])
+	return st.commit()
+
+func _make_slanted_tower_mesh(w: float, d: float, h_low: float, h_high: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := w * 0.5
+	var hd := d * 0.5
+	var b0 := Vector3(-hw, 0.0, -hd)
+	var b1 := Vector3( hw, 0.0, -hd)
+	var b2 := Vector3( hw, 0.0,  hd)
+	var b3 := Vector3(-hw, 0.0,  hd)
+	var t0 := Vector3(-hw, h_low,  -hd)
+	var t1 := Vector3( hw, h_high, -hd)
+	var t2 := Vector3( hw, h_high,  hd)
+	var t3 := Vector3(-hw, h_low,   hd)
+	var quads := [
+		[b0, b1, t1, t0],
+		[b1, b2, t2, t1],
+		[b2, b3, t3, t2],
+		[b3, b0, t0, t3],
+		[t0, t1, t2, t3]
+	]
+	for q in quads:
+		var n: Vector3 = (q[1] - q[0]).cross(q[2] - q[0]).normalized()
+		st.set_normal(n)
+		st.add_vertex(q[0]); st.add_vertex(q[1]); st.add_vertex(q[2])
+		st.set_normal(n)
+		st.add_vertex(q[0]); st.add_vertex(q[2]); st.add_vertex(q[3])
+	return st.commit()
+
+func _build_right_bank_glass_towers() -> void:
+	# Right-bank waterfront embankment across CastleRiver (x > 265)
+	_make_box(Vector3(266.0, 0.75, 0.0), Vector3(2.2, 1.6, 360.0), Color(0.56, 0.58, 0.60), 0.84, 0.0, true)
+	var mat_blue := _make_curtain_wall_material(-0.15)
+	var mat_teal := _make_curtain_wall_material(0.15)
+	var mat_cyan := _make_curtain_wall_material(0.0)
+
+	# 1. Rounded Cylindrical Glass Tower (x=288, z=-105, h=68m)
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 12.2
+	cyl.bottom_radius = 12.8
+	cyl.height = 68.0
+	cyl.radial_segments = 32
+	_add_glass_tower_mesh(Vector3(288.0, 34.0, -105.0), cyl, mat_blue, Vector3(24.0, 68.0, 24.0))
+
+	# 2. Twisted Glass Tower (x=292, z=-42, h=84m, smooth 90-deg twist from street to roof)
+	var twist_mesh := _make_twisted_tower_mesh(22.0, 22.0, 84.0, PI * 0.5, 24)
+	_add_glass_tower_mesh(Vector3(292.0, 0.0, -42.0), twist_mesh, mat_teal, Vector3(22.0, 84.0, 22.0))
+
+	# 3. Supertall Landmark Glass Tower — much taller than the rest (x=290, z=32, h=142m!)
+	var super_base := BoxMesh.new()
+	super_base.size = Vector3(26.0, 88.0, 26.0)
+	_add_glass_tower_mesh(Vector3(290.0, 44.0, 32.0), super_base, mat_cyan, Vector3(26.0, 142.0, 26.0))
+	var super_mid := BoxMesh.new()
+	super_mid.size = Vector3(20.0, 38.0, 20.0)
+	var mi_mid := MeshInstance3D.new()
+	mi_mid.mesh = super_mid
+	mi_mid.material_override = mat_blue
+	mi_mid.position = Vector3(290.0, 107.0, 32.0)
+	add_child(mi_mid)
+	var super_crown := _make_slanted_tower_mesh(14.5, 14.5, 12.0, 26.0)
+	var mi_crown := MeshInstance3D.new()
+	mi_crown.mesh = super_crown
+	mi_crown.material_override = mat_cyan
+	mi_crown.position = Vector3(290.0, 126.0, 32.0)
+	add_child(mi_crown)
+
+	# 4. Slanted-Top Glass Tower (x=292, z=102, h=62m..78m beveled crown)
+	var slant_mesh := _make_slanted_tower_mesh(24.0, 24.0, 60.0, 78.0)
+	_add_glass_tower_mesh(Vector3(292.0, 0.0, 102.0), slant_mesh, mat_teal, Vector3(24.0, 72.0, 24.0))
+
+	# 5. Secondary Rounded Glass Tower (x=326, z=72, h=58m)
+	var cyl2 := CylinderMesh.new()
+	cyl2.top_radius = 10.0
+	cyl2.bottom_radius = 10.5
+	cyl2.height = 58.0
+	cyl2.radial_segments = 28
+	_add_glass_tower_mesh(Vector3(326.0, 29.0, 72.0), cyl2, mat_blue, Vector3(20.0, 58.0, 20.0))
+
 func _build_open_world() -> void:
 	# 1. Continuous Ground Plane (solid)
 	_make_box(Vector3(0, -0.5, 0), Vector3(4000, 1.0, 4000), Color(0.24, 0.34, 0.19), 0.92, 0.0, true)
@@ -647,6 +837,9 @@ func _build_open_world() -> void:
 				_make_box(Vector3(178.0, wall_h + roof_h * 0.76, hz + 1.7), Vector3(0.95, 2.3, 0.95), Color(0.58, 0.28, 0.22), 0.86, 0.0, false)
 				_make_gable_prism(Vector3(181.2, wall_h + roof_h * 0.44, hz - 1.5), Vector3(2.1, 1.55, 1.65), rcol, 0.76, PI * 0.5)
 				_make_box(Vector3(182.25, wall_h + roof_h * 0.36, hz - 1.5), Vector3(0.14, 0.95, 0.72), old_win_col, 0.14, 0.18, false)
+
+	# 4b. Right-Bank Glass Curtain-Wall Skyline Towers (across CastleRiver)
+	_build_right_bank_glass_towers()
 
 	# 5. Real 3D Landmarks (Cathedral, Stadium, Airport, Forest Waterfall House, Forest Trees)
 	var landmarks := [
