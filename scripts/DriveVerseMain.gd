@@ -37,7 +37,8 @@ const VEHICLE_FLEET := [
 	{"name": "2027 Nissan Skyline V38", "glb": "res://assets/nissan_skyline_v38_2027.glb", "len": 4.81, "w": 1.82, "h": 1.44, "max_spd": 84.0, "accel": 25.0, "is_bus": false},
 	{"name": "Toyota Mark II JZX81", "glb": "res://assets/toyota_mark_ii_jzx81.glb", "len": 4.69, "w": 1.70, "h": 1.38, "max_spd": 68.0, "accel": 20.5, "is_bus": false},
 	{"name": "Maruti Suzuki Alto 800 (2020)", "glb": "res://assets/alto_800_2020.glb", "len": 3.45, "w": 1.52, "h": 1.48, "max_spd": 39.0, "accel": 11.5, "is_bus": false},
-	{"name": "Maruti 800 AC", "glb": "res://assets/maruti_800_ac.glb", "len": 3.34, "w": 1.44, "h": 1.41, "max_spd": 36.0, "accel": 10.5, "is_bus": false}
+	{"name": "Maruti 800 AC", "glb": "res://assets/maruti_800_ac.glb", "len": 3.34, "w": 1.44, "h": 1.41, "max_spd": 36.0, "accel": 10.5, "is_bus": false},
+	{"name": "Bugatti Chiron Super Sport 300+", "glb": "res://assets/bugatti_chiron_ss_300.glb", "len": 4.79, "w": 2.04, "h": 1.21, "max_spd": 115.0, "accel": 32.0, "is_bus": false}
 ]
 
 var sun_light: DirectionalLight3D
