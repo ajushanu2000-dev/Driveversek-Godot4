@@ -133,6 +133,40 @@ func _setup_environment() -> void:
 
 func _load_glb_normalized(path: String, target_size: Vector3) -> Node3D:
 	if not ResourceLoader.exists(path):
+		var stem := path.get_file().get_basename()
+		var candidate := "res://assets/" + stem + "/scene.gltf"
+		if ResourceLoader.exists(candidate):
+			path = candidate
+		else:
+			var found_path := ""
+			var folder := "res://assets/" + stem
+			var dir := DirAccess.open(folder)
+			if dir != null:
+				dir.list_dir_begin()
+				var entry := dir.get_next()
+				while entry != "" and found_path == "":
+					if not entry.begins_with("."):
+						var full := folder + "/" + entry
+						if dir.current_is_dir():
+							var sub := DirAccess.open(full)
+							if sub != null:
+								sub.list_dir_begin()
+								var s_entry := sub.get_next()
+								while s_entry != "" and found_path == "":
+									if not s_entry.begins_with(".") and not sub.current_is_dir():
+										if s_entry.ends_with(".gltf") or s_entry.ends_with(".glb"):
+											found_path = full + "/" + s_entry
+									s_entry = sub.get_next()
+								sub.list_dir_end()
+						elif entry.ends_with(".gltf") or entry.ends_with(".glb"):
+							found_path = full
+					entry = dir.get_next()
+				dir.list_dir_end()
+			if found_path != "" and ResourceLoader.exists(found_path):
+				path = found_path
+			else:
+				path = "res://assets/lamborghini_aventador.glb"
+	if not ResourceLoader.exists(path):
 		return null
 	var packed: PackedScene = glb_cache.get(path, null)
 	if packed == null:
