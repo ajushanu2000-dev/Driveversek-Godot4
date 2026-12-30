@@ -21,74 +21,110 @@ jobs:
           lfs: true
           fetch-depth: 1
 
-      - name: Stage GLB Assets and Unpack road-hd.zip
+      - name: Stage GLB Assets and Convert Vehicle Archives
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq assimp-utils >/dev/null
           mkdir -p assets
           cp -n backup_assets/app/src/main/assets/*.glb assets/ || true
-          if [ -f "backup_assets/app/src/main/assets/road-hd.zip" ]; then
-            mkdir -p /tmp/road_unpack
-            unzip -o backup_assets/app/src/main/assets/road-hd.zip -d /tmp/road_unpack
-            ROAD_GLB=$(find /tmp/road_unpack -type f -name "*.glb" | head -n 1)
-            if [ -n "$ROAD_GLB" ]; then
-              cp "$ROAD_GLB" assets/road_hd.glb
-              echo "Unpacked road-hd.zip -> assets/road_hd.glb"
-            fi
-          fi
-          for z in backup_assets/app/src/main/assets/*.zip; do
-            [ -f "$z" ] || continue
-            base=$(basename "$z" .zip)
-            if [ "$base" = "road-hd" ]; then
-              continue
-            fi
-            rm -rf /tmp/veh_unpack && mkdir -p /tmp/veh_unpack
-            unzip -o "$z" -d /tmp/veh_unpack >/dev/null
-            found=$(find /tmp/veh_unpack -type f -name "*.glb" | head -n 1)
-            if [ -n "$found" ]; then
-              cp "$found" "assets/${base}.glb"
-              echo "Unpacked $(basename "$z") -> assets/${base}.glb"
-            else
-              found_gltf=$(find /tmp/veh_unpack -type f -name "*.gltf" | head -n 1)
-              if [ -n "$found_gltf" ]; then
-                rm -rf "assets/${base}" && mkdir -p "assets/${base}"
-                cp -r /tmp/veh_unpack/* "assets/${base}/"
-                echo "Unpacked GLTF dir $(basename "$z") -> assets/${base}/"
-              fi
-            fi
-          done
-          for d in lb_ferrari_f40.dat kawasaki_ninja_3d.dat; do
-            f="backup_assets/app/src/main/assets/$d"
-            [ -f "$f" ] || continue
-            stem="${d%.dat}"
-            magic=$(head -c 4 "$f")
-            if [ "$magic" = "glTF" ]; then
-              cp "$f" "assets/${stem}.glb"
-              echo "Copied $d -> assets/${stem}.glb"
-            elif [ "$(head -c 2 "$f")" = "PK" ]; then
-              rm -rf /tmp/veh_unpack && mkdir -p /tmp/veh_unpack
-              unzip -o "$f" -d /tmp/veh_unpack >/dev/null
-              found=$(find /tmp/veh_unpack -type f -name "*.glb" | head -n 1)
-              if [ -n "$found" ]; then
-                cp "$found" "assets/${stem}.glb"
-                echo "Unpacked $d -> assets/${stem}.glb"
-              else
-                found_gltf=$(find /tmp/veh_unpack -type f -name "*.gltf" | head -n 1)
-                if [ -n "$found_gltf" ]; then
-                  rm -rf "assets/${stem}" && mkdir -p "assets/${stem}"
-                  cp -r /tmp/veh_unpack/* "assets/${stem}/"
-                  echo "Unpacked GLTF dir $d -> assets/${stem}/"
-                else
-                  echo "$d PK zip has no .glb/.gltf; header:"
-                  xxd -l 16 "$f" || true
-                fi
-              fi
-            else
-              echo "$d unknown format; header:"
-              xxd -l 16 "$f" || true
-            fi
-          done
-          rm -rf /tmp/veh_unpack
+          python3 - << 'PYEOF'
+          import os, glob, shutil, zipfile, zlib, subprocess, tempfile
+
+          src_dir = "backup_assets/app/src/main/assets"
+          out_dir = "assets"
+          os.makedirs(out_dir, exist_ok=True)
+
+          def convert_dir_to_glb(extract_dir, out_glb):
+              # 1. Check any file with b"glTF" magic (largest first)
+              glb_hits = []
+              for root, _, files in os.walk(extract_dir):
+                  for fn in files:
+                      p = os.path.join(root, fn)
+                      try:
+                          with open(p, "rb") as f:
+                              if f.read(4) == b"glTF":
+                                  glb_hits.append((os.path.getsize(p), p))
+                      except Exception:
+                          pass
+              if glb_hits:
+                  glb_hits.sort(reverse=True)
+                  shutil.copy2(glb_hits[0][1], out_glb)
+                  return f"raw-glb ({os.path.basename(glb_hits[0][1])})"
+
+              # 2. Check .gltf, .fbx, .obj, .dae (largest first) and convert with assimp
+              exts = (".gltf", ".fbx", ".obj", ".dae")
+              cands = []
+              for root, _, files in os.walk(extract_dir):
+                  for fn in files:
+                      if fn.lower().endswith(exts):
+                          p = os.path.join(root, fn)
+                          cands.append((os.path.getsize(p), p))
+              cands.sort(reverse=True)
+              for _, cand in cands:
+                  r = subprocess.run(
+                      ["assimp", "export", cand, out_glb, "-f", "glb2"],
+                      capture_output=True, text=True
+                  )
+                  if r.returncode == 0 and os.path.exists(out_glb) and os.path.getsize(out_glb) > 1024:
+                      return f"assimp ({os.path.basename(cand)})"
+              return None
+
+          # Unpack all .zip archives
+          for zpath in sorted(glob.glob(os.path.join(src_dir, "*.zip"))):
+              base = os.path.splitext(os.path.basename(zpath))[0]
+              out_name = "road_hd.glb" if base == "road-hd" else f"{base}.glb"
+              out_glb = os.path.join(out_dir, out_name)
+              with tempfile.TemporaryDirectory() as tmp:
+                  try:
+                      with zipfile.ZipFile(zpath, "r") as zf:
+                          zf.extractall(tmp)
+                      res = convert_dir_to_glb(tmp, out_glb)
+                      if res:
+                          print(f"[OK] {os.path.basename(zpath)} -> {out_name} via {res} ({os.path.getsize(out_glb)//1024} KB)")
+                      else:
+                          print(f"[MISS] {os.path.basename(zpath)}: no convertible 3D model found")
+                  except Exception as e:
+                      print(f"[ERR] {os.path.basename(zpath)}: {e}")
+
+          # Unpack zlib/raw/zip .dat vehicle archives
+          for dname in ["lb_ferrari_f40.dat", "kawasaki_ninja_3d.dat"]:
+              dpath = os.path.join(src_dir, dname)
+              if not os.path.exists(dpath):
+                  continue
+              stem = os.path.splitext(dname)[0]
+              out_glb = os.path.join(out_dir, f"{stem}.glb")
+              with open(dpath, "rb") as f:
+                  raw = f.read()
+              # Try zlib decompression if header is 0x78
+              data = raw
+              if len(raw) >= 2 and raw[0] == 0x78:
+                  try:
+                      data = zlib.decompress(raw)
+                      print(f"[ZLIB] {dname} decompressed {len(raw)//1024} KB -> {len(data)//1024} KB, magic={data[:8]!r}")
+                  except Exception as e:
+                      print(f"[ZLIB-ERR] {dname}: {e}")
+              if data[:4] == b"glTF":
+                  with open(out_glb, "wb") as f:
+                      f.write(data)
+                  print(f"[OK] {dname} -> {stem}.glb (direct glTF, {len(data)//1024} KB)")
+              elif data[:2] == b"PK":
+                  with tempfile.TemporaryDirectory() as tmp:
+                      tmp_zip = os.path.join(tmp, "inner.zip")
+                      with open(tmp_zip, "wb") as f:
+                          f.write(data)
+                      ex_dir = os.path.join(tmp, "ex")
+                      os.makedirs(ex_dir, exist_ok=True)
+                      with zipfile.ZipFile(tmp_zip, "r") as zf:
+                          zf.extractall(ex_dir)
+                      res = convert_dir_to_glb(ex_dir, out_glb)
+                      if res:
+                          print(f"[OK] {dname} -> {stem}.glb via zip+{res} ({os.path.getsize(out_glb)//1024} KB)")
+                      else:
+                          print(f"[MISS] {dname}: decompressed zip had no convertible 3D model")
+              else:
+                  print(f"[MISS] {dname}: unrecognized payload magic={data[:16]!r}")
+          PYEOF
           echo "Total GLB count: $(ls -1 assets/*.glb 2>/dev/null | wc -l)"
-          rm -rf backup_assets /tmp/road_unpack
+          rm -rf backup_assets
           ls -lh assets/
 
       - name: Set up JDK 17
