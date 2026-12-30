@@ -92,6 +92,17 @@ var impostor_mm: MultiMesh
 var impostor_atlas_tex: ImageTexture
 var pvs_occluders: Array = [] # Array of Rect2 (min_x, min_z, size_x, size_z)
 
+# AAA Crash Physics, Localized Deformation & Pooled FX
+const MAX_DEBRIS := 28
+const MAX_SKIDMARKS := 36
+var debris_pool: Array = [] # { "node": MeshInstance3D, "vel": Vector3, "rot_vel": Vector3, "life": float, "active": bool }
+var skid_pool: Array = [] # Array of MeshInstance3D
+var skid_cursor: int = 0
+var cam_shake_amp: float = 0.0
+var crash_audio_player: AudioStreamPlayer
+var crash_audio_pb: AudioStreamGeneratorPlayback
+var lbl_damage: Label
+
 func _ready() -> void:
 	_setup_environment()
 	_build_open_world()
@@ -101,6 +112,8 @@ func _ready() -> void:
 	_setup_mobile_hud()
 	_update_control_visibility()
 	_load_graphics_quality()
+	_setup_crash_fx_pools()
+	_setup_crash_audio()
 
 func _setup_environment() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
@@ -1363,7 +1376,27 @@ func _spawn_vehicles() -> void:
 			"body": body,
 			"spec": spec,
 			"speed": 0.0,
-			"steer": 0.0
+			"steer": 0.0,
+			"vis": vis,
+			"mass": 11500.0 if spec["is_bus"] else (2200.0 if spec["h"] > 1.65 else (980.0 if spec["len"] < 3.9 else 1580.0)),
+			"vel_vec": Vector3.ZERO,
+			"ang_vel": 0.0,
+			"pitch": 0.0,
+			"roll": 0.0,
+			"pitch_vel": 0.0,
+			"roll_vel": 0.0,
+			"zones": {
+				"front_bumper": 0.0, "rear_bumper": 0.0, "hood": 0.0, "trunk": 0.0,
+				"fl_fender": 0.0, "fr_fender": 0.0, "rl_quarter": 0.0, "rr_quarter": 0.0,
+				"l_door": 0.0, "r_door": 0.0, "roof": 0.0, "pillars": 0.0, "wheel_arches": 0.0
+			},
+			"mech": {
+				"engine": 0.0, "transmission": 0.0, "suspension": 0.0,
+				"steering": 0.0, "brakes": 0.0, "wheels": 0.0, "tyres": 0.0, "radiator": 0.0,
+				"steer_pull": 0.0
+			},
+			"orig_meshes": {}, # mesh_instance_id -> Array of PackedVector3Array per surface
+			"hit_cooldown": 0.0
 		})
 
 func _spawn_player() -> void:
@@ -1408,6 +1441,10 @@ func _setup_mobile_hud() -> void:
 	for l in [lbl_car, lbl_speed, lbl_clock, lbl_stats]:
 		l.add_theme_font_size_override("font_size", 18)
 		hbox.add_child(l)
+	lbl_damage = Label.new()
+	lbl_damage.add_theme_font_size_override("font_size", 16)
+	lbl_damage.text = "DMG 0%"
+	hbox.add_child(lbl_damage)
 
 	# Action Buttons (Top-Right)
 	var btn_box := HBoxContainer.new()
@@ -1469,6 +1506,11 @@ func _setup_mobile_hud() -> void:
 		btn_occlusion.text = "OCC: ON" if occlusion_enabled else "OCC: OFF"
 	)
 	dbox.add_child(btn_occlusion)
+	var btn_repair := Button.new()
+	btn_repair.text = "REPAIR"
+	btn_repair.custom_minimum_size = Vector2(96, 42)
+	btn_repair.pressed.connect(_repair_active_vehicle)
+	dbox.add_child(btn_repair)
 
 	# On-foot sleek translucent joystick (Bottom-Left)
 	foot_controls = Control.new()
@@ -1675,6 +1717,31 @@ func _physics_process(delta: float) -> void:
 		_step_vehicle(delta)
 	else:
 		_step_player(delta)
+	for vi in range(vehicles.size()):
+		var ov: Dictionary = vehicles[vi]
+		ov["hit_cooldown"] = maxf(0.0, ov["hit_cooldown"] - delta)
+		if vi == active_vehicle_idx and in_vehicle:
+			continue
+		var ovel: Vector3 = ov["vel_vec"]
+		var oang: float = ov["ang_vel"]
+		if ovel.length() > 0.15 or absf(oang) > 0.02:
+			var obody: CharacterBody3D = ov["body"]
+			obody.velocity.x = ovel.x
+			obody.velocity.z = ovel.z
+			obody.velocity.y = -0.5 if obody.is_on_floor() else (obody.velocity.y - 18.0 * delta)
+			obody.rotation.y += oang * delta
+			obody.move_and_slide()
+			ov["vel_vec"] = ovel * exp(-delta * 3.8)
+			ov["ang_vel"] = oang * exp(-delta * 4.2)
+		var ovis: Node3D = ov.get("vis", null)
+		if ovis != null and (absf(ov["pitch"]) > 0.002 or absf(ov["roll"]) > 0.002 or absf(ov["pitch_vel"]) > 0.002 or absf(ov["roll_vel"]) > 0.002):
+			ov["pitch_vel"] += (-ov["pitch"] * 45.0 - ov["pitch_vel"] * 6.5) * delta
+			ov["roll_vel"] += (-ov["roll"] * 42.0 - ov["roll_vel"] * 6.0) * delta
+			ov["pitch"] = clampf(ov["pitch"] + ov["pitch_vel"] * delta, -0.22, 0.22)
+			ov["roll"] = clampf(ov["roll"] + ov["roll_vel"] * delta, -0.25, 0.25)
+			ovis.rotation.x = ov["pitch"]
+			ovis.rotation.z = ov["roll"]
+	_step_crash_fx(delta)
 	_update_camera(delta)
 	_update_tower_impostors_and_occlusion()
 	_update_hud()
@@ -1691,39 +1758,410 @@ func _update_day_night(delta: float) -> void:
 	sky_mat.sky_top_color = Color(0.03, 0.05, 0.12).lerp(Color(0.18, 0.44, 0.82), day_f)
 	sky_mat.sky_horizon_color = Color(0.06, 0.09, 0.18).lerp(Color(0.68, 0.82, 0.96), day_f).lerp(Color(0.98, 0.56, 0.28), sunset_f * 0.8)
 
+func _setup_crash_fx_pools() -> void:
+	# Pooled debris / sparks / glass / dust (fixed 28 sleeping instances — zero runtime GC!)
+	var box_m := BoxMesh.new()
+	box_m.size = Vector3(0.24, 0.14, 0.28)
+	for i in range(MAX_DEBRIS):
+		var mi := MeshInstance3D.new()
+		mi.mesh = box_m
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(1.0, 0.72, 0.22)
+		mat.roughness = 0.35
+		mat.metallic = 0.6
+		mi.material_override = mat
+		mi.visible = false
+		add_child(mi)
+		debris_pool.append({"node": mi, "mat": mat, "vel": Vector3.ZERO, "rot_vel": Vector3.ZERO, "life": 0.0, "active": false})
+
+	# Pooled tyre skid marks (36 flat dark decals)
+	var skid_m := BoxMesh.new()
+	skid_m.size = Vector3(0.32, 0.015, 1.35)
+	var skid_mat := StandardMaterial3D.new()
+	skid_mat.albedo_color = Color(0.05, 0.05, 0.06, 0.72)
+	skid_mat.roughness = 0.92
+	skid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	skid_m.material = skid_mat
+	for i in range(MAX_SKIDMARKS):
+		var smi := MeshInstance3D.new()
+		smi.mesh = skid_m
+		smi.visible = false
+		add_child(smi)
+		skid_pool.append(smi)
+
+func _setup_crash_audio() -> void:
+	crash_audio_player = AudioStreamPlayer.new()
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.25
+	crash_audio_player.stream = gen
+	crash_audio_player.volume_db = -6.0
+	add_child(crash_audio_player)
+	crash_audio_player.play()
+	crash_audio_pb = crash_audio_player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+func _play_crash_sound(intensity: float, has_glass: bool) -> void:
+	if crash_audio_pb == null:
+		return
+	var frames := mini(crash_audio_pb.get_frames_available(), int(22050.0 * clampf(0.08 + intensity * 0.14, 0.08, 0.22)))
+	if frames <= 0:
+		return
+	var amp := clampf(0.25 + intensity * 0.65, 0.2, 0.95)
+	for i in range(frames):
+		var t := float(i) / float(frames)
+		var env := exp(-t * 5.5)
+		var crunch := (randf() * 2.0 - 1.0) * 0.55 + sin(float(i) * 0.055) * 0.45
+		var glass := (sin(float(i) * 0.78) * 0.35 + (randf() * 2.0 - 1.0) * 0.25) * exp(-t * 11.0) if has_glass else 0.0
+		var s := clampf((crunch + glass) * env * amp, -0.95, 0.95)
+		crash_audio_pb.push_frame(Vector2(s, s))
+
+func _spawn_impact_fx(world_pos: Vector3, normal: Vector3, intensity: float, spawn_glass: bool, spawn_dust: bool) -> void:
+	var count := clampi(int(round(3.0 + intensity * 7.0)), 3, 10)
+	var spawned := 0
+	for item in debris_pool:
+		if item["active"]:
+			continue
+		var mi: MeshInstance3D = item["node"]
+		var mat: StandardMaterial3D = item["mat"]
+		var kind := spawned % 4
+		if kind == 0:
+			# Metal sparks
+			mat.albedo_color = Color(1.0, 0.78, 0.24)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.62, 0.14)
+			mat.emission_energy_multiplier = 2.4
+			mi.scale = Vector3(0.45, 0.35, 0.95)
+		elif kind == 1 and spawn_glass:
+			# Shattered glass shard
+			mat.albedo_color = Color(0.75, 0.90, 0.98)
+			mat.emission_enabled = false
+			mi.scale = Vector3(0.55, 0.18, 0.55)
+		elif kind == 2 and spawn_dust:
+			# Dust / radiator puff
+			mat.albedo_color = Color(0.72, 0.70, 0.66)
+			mat.emission_enabled = false
+			mi.scale = Vector3(1.6, 1.4, 1.6)
+		else:
+			# Detached car panel/bumper piece
+			mat.albedo_color = Color(0.18, 0.20, 0.24)
+			mat.emission_enabled = false
+			mi.scale = Vector3(1.1 + intensity * 0.8, 0.35, 0.9 + intensity * 0.6)
+		mi.global_position = world_pos + normal * 0.18
+		var spread := Vector3(randf_range(-1.0, 1.0), randf_range(0.35, 1.25), randf_range(-1.0, 1.0)).normalized()
+		item["vel"] = (normal * 0.65 + spread * 0.75).normalized() * (4.5 + intensity * 11.5)
+		item["rot_vel"] = Vector3(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
+		item["life"] = 0.55 + intensity * 0.85
+		item["active"] = true
+		mi.visible = true
+		spawned += 1
+		if spawned >= count:
+			break
+
+func _spawn_skidmark(pos: Vector3, yaw: float) -> void:
+	if skid_pool.is_empty():
+		return
+	var smi: MeshInstance3D = skid_pool[skid_cursor % skid_pool.size()]
+	skid_cursor += 1
+	smi.global_position = Vector3(pos.x, 0.085, pos.z)
+	smi.rotation = Vector3(0.0, yaw, 0.0)
+	smi.visible = true
+
+func _step_crash_fx(delta: float) -> void:
+	if cam_shake_amp > 0.001:
+		cam_shake_amp = maxf(0.0, cam_shake_amp - delta * 2.8)
+	for item in debris_pool:
+		if not item["active"]:
+			continue
+		item["life"] -= delta
+		var mi: MeshInstance3D = item["node"]
+		if item["life"] <= 0.0:
+			item["active"] = false
+			mi.visible = false
+			continue
+		var vel: Vector3 = item["vel"]
+		vel.y -= 18.0 * delta
+		mi.global_position += vel * delta
+		mi.rotation += item["rot_vel"] * delta
+		if mi.global_position.y < 0.08:
+			mi.global_position.y = 0.08
+			vel.y = absf(vel.y) * 0.35
+			vel.x *= 0.72
+			vel.z *= 0.72
+		item["vel"] = vel
+
+func _deform_vehicle_mesh_at_impact(v: Dictionary, world_hit: Vector3, world_normal: Vector3, intensity: float) -> void:
+	var vis: Node3D = v.get("vis", null)
+	if vis == null:
+		return
+	var radius := clampf(0.68 + intensity * 0.62, 0.68, 1.42)
+	var max_push := clampf(0.08 + intensity * 0.24, 0.06, 0.32)
+	var orig_map: Dictionary = v["orig_meshes"]
+	_deform_mesh_recursive(vis, world_hit, world_normal, radius, max_push, orig_map)
+
+func _deform_mesh_recursive(node: Node, world_hit: Vector3, world_normal: Vector3, radius: float, max_push: float, orig_map: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var lname := mi.name.to_lower()
+		# Never stretch/destroy wheels; only deform nearby body/bumper/door/fender/hood/trunk/roof/pillar meshes
+		if mi.mesh != null and not ("wheel" in lname or "tire" in lname or "tyre" in lname or "rim" in lname):
+			var inv_xform := mi.global_transform.affine_inverse()
+			var local_hit: Vector3 = inv_xform * world_hit
+			var local_dir: Vector3 = (inv_xform.basis * (-world_normal)).normalized()
+			var scale_mag := maxf(0.05, mi.global_transform.basis.get_scale().length() / 1.732)
+			var local_radius := radius / scale_mag
+			var local_max_push := max_push / scale_mag
+			var aabb := mi.mesh.get_aabb().grow(local_radius)
+			if aabb.has_point(local_hit):
+				var mi_id := mi.get_instance_id()
+				var sc := mi.mesh.get_surface_count()
+				var orig_surfs: Array = orig_map.get(mi_id, [])
+				var new_mesh := ArrayMesh.new()
+				var any_deformed := false
+				for s in range(sc):
+					var arrays := mi.mesh.surface_get_arrays(s)
+					if arrays.is_empty():
+						continue
+					var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+					if verts.is_empty():
+						continue
+					if orig_surfs.size() <= s:
+						orig_surfs.append(verts.duplicate())
+					var orig_v: PackedVector3Array = orig_surfs[s]
+					var modified := false
+					for vi in range(verts.size()):
+						var p: Vector3 = verts[vi]
+						var d := p.distance_to(local_hit)
+						if d < local_radius:
+							var falloff := pow(1.0 - (d / local_radius), 2.0)
+							var ripple := 1.0 + 0.18 * sin(p.x * 14.0 + p.y * 11.0 + p.z * 9.0)
+							var cand := p + local_dir * (local_max_push * falloff * ripple)
+							# Hard anti-explosion clamp relative to original undeformed geometry
+							var disp := cand - orig_v[vi]
+							var hard_cap := 0.34 / scale_mag
+							if disp.length() > hard_cap:
+								cand = orig_v[vi] + disp.normalized() * hard_cap
+							verts[vi] = cand
+							modified = true
+					if modified:
+						arrays[Mesh.ARRAY_VERTEX] = verts
+						any_deformed = true
+					var mat := mi.get_active_material(s)
+					new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+					if mat != null:
+						new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+				orig_map[mi_id] = orig_surfs
+				if any_deformed and new_mesh.get_surface_count() > 0:
+					mi.mesh = new_mesh
+	for ch in node.get_children():
+		_deform_mesh_recursive(ch, world_hit, world_normal, radius, max_push, orig_map)
+
+func _apply_localized_crash_damage(v: Dictionary, world_hit: Vector3, world_normal: Vector3, impact_speed: float, other_v: Dictionary) -> void:
+	if impact_speed < 3.2:
+		return
+	var body: CharacterBody3D = v["body"]
+	var spec: Dictionary = v["spec"]
+	var intensity := clampf((impact_speed - 3.0) / 26.0, 0.08, 1.0)
+	var local_hit := body.to_local(world_hit)
+	var half_l: float = spec["len"] * 0.5
+	var half_w: float = spec["w"] * 0.5
+	var h_val: float = spec["h"]
+	var zones: Dictionary = v["zones"]
+	var mech: Dictionary = v["mech"]
+
+	# Identify strictly which localized zone(s) around the contact point receive damage
+	var front_zone := local_hit.z > half_l * 0.35
+	var rear_zone := local_hit.z < -half_l * 0.35
+	var left_zone := local_hit.x > half_w * 0.30
+	var right_zone := local_hit.x < -half_w * 0.30
+	var roof_zone := local_hit.y > h_val * 0.72
+	var wheel_zone := local_hit.y < h_val * 0.45
+
+	if roof_zone:
+		zones["roof"] = clampf(zones["roof"] + intensity * 0.55, 0.0, 1.0)
+		zones["pillars"] = clampf(zones["pillars"] + intensity * 0.45, 0.0, 1.0)
+	elif front_zone:
+		zones["front_bumper"] = clampf(zones["front_bumper"] + intensity * 0.65, 0.0, 1.0)
+		zones["hood"] = clampf(zones["hood"] + intensity * 0.42, 0.0, 1.0)
+		if left_zone:
+			zones["fl_fender"] = clampf(zones["fl_fender"] + intensity * 0.55, 0.0, 1.0)
+			if wheel_zone:
+				mech["steering"] = clampf(mech["steering"] + intensity * 0.35, 0.0, 1.0)
+				mech["steer_pull"] = clampf(mech["steer_pull"] + intensity * 0.14, -0.35, 0.35)
+		elif right_zone:
+			zones["fr_fender"] = clampf(zones["fr_fender"] + intensity * 0.55, 0.0, 1.0)
+			if wheel_zone:
+				mech["steering"] = clampf(mech["steering"] + intensity * 0.35, 0.0, 1.0)
+				mech["steer_pull"] = clampf(mech["steer_pull"] - intensity * 0.14, -0.35, 0.35)
+		# Front impacts affect engine & radiator progressively
+		if intensity > 0.25:
+			mech["radiator"] = clampf(mech["radiator"] + intensity * 0.45, 0.0, 1.0)
+			mech["engine"] = clampf(mech["engine"] + intensity * 0.38, 0.0, 1.0)
+			mech["transmission"] = clampf(mech["transmission"] + intensity * 0.22, 0.0, 1.0)
+	elif rear_zone:
+		zones["rear_bumper"] = clampf(zones["rear_bumper"] + intensity * 0.65, 0.0, 1.0)
+		zones["trunk"] = clampf(zones["trunk"] + intensity * 0.42, 0.0, 1.0)
+		if left_zone:
+			zones["rl_quarter"] = clampf(zones["rl_quarter"] + intensity * 0.55, 0.0, 1.0)
+		elif right_zone:
+			zones["rr_quarter"] = clampf(zones["rr_quarter"] + intensity * 0.55, 0.0, 1.0)
+	else:
+		# Side impact -> ONLY the impacted side door & wheel arch!
+		if left_zone:
+			zones["l_door"] = clampf(zones["l_door"] + intensity * 0.60, 0.0, 1.0)
+		else:
+			zones["r_door"] = clampf(zones["r_door"] + intensity * 0.60, 0.0, 1.0)
+	if wheel_zone:
+		zones["wheel_arches"] = clampf(zones["wheel_arches"] + intensity * 0.45, 0.0, 1.0)
+		mech["suspension"] = clampf(mech["suspension"] + intensity * 0.32, 0.0, 1.0)
+		mech["wheels"] = clampf(mech["wheels"] + intensity * 0.28, 0.0, 1.0)
+		mech["tyres"] = clampf(mech["tyres"] + intensity * 0.25, 0.0, 1.0)
+		mech["brakes"] = clampf(mech["brakes"] + intensity * 0.20, 0.0, 1.0)
+
+	# Localized contact-point vertex deformation (never global!)
+	_deform_vehicle_mesh_at_impact(v, world_hit, world_normal, intensity)
+
+	# Realistic angular impulse & suspension shock from contact lever arm
+	var r_arm := world_hit - body.global_position
+	var mass: float = v["mass"]
+	var inertia_y := maxf(800.0, mass * (spec["len"] * spec["len"] + spec["w"] * spec["w"]) / 12.0)
+	var j_mag := impact_speed * mass * 0.65
+	var torque_y := (r_arm.x * world_normal.z - r_arm.z * world_normal.x) * j_mag
+	v["ang_vel"] = clampf(v["ang_vel"] + torque_y / inertia_y, -4.5, 4.5)
+	v["pitch_vel"] += (1.0 if front_zone else (-1.0 if rear_zone else 0.0)) * intensity * 2.2
+	v["roll_vel"] += (1.0 if left_zone else (-1.0 if right_zone else 0.0)) * intensity * 2.4
+
+	# FX + Audio + Camera Shake
+	var is_player_car := (v == vehicles[active_vehicle_idx])
+	_spawn_impact_fx(world_hit, world_normal, intensity, intensity > 0.42, true)
+	if is_player_car:
+		cam_shake_amp = maxf(cam_shake_amp, clampf(intensity * 0.55, 0.08, 0.60))
+		_play_crash_sound(intensity, intensity > 0.42)
+
+	# Vehicle-vs-vehicle momentum transfer & localized damage on the struck car too
+	if not other_v.is_empty():
+		var obody: CharacterBody3D = other_v["body"]
+		var omass: float = other_v["mass"]
+		var m_ratio := clampf(mass / maxf(400.0, mass + omass), 0.15, 0.85)
+		other_v["vel_vec"] += (-world_normal) * impact_speed * m_ratio * 0.95
+		if other_v["hit_cooldown"] <= 0.0:
+			other_v["hit_cooldown"] = 0.22
+			_apply_localized_crash_damage(other_v, world_hit, -world_normal, impact_speed * m_ratio, {})
+
+func _repair_active_vehicle() -> void:
+	if active_vehicle_idx < 0 or active_vehicle_idx >= vehicles.size():
+		return
+	var v: Dictionary = vehicles[active_vehicle_idx]
+	for k in v["zones"].keys():
+		v["zones"][k] = 0.0
+	for k in v["mech"].keys():
+		v["mech"][k] = 0.0
+	v["pitch"] = 0.0
+	v["roll"] = 0.0
+	v["pitch_vel"] = 0.0
+	v["roll_vel"] = 0.0
+	v["ang_vel"] = 0.0
+	# Restore original undeformed vertices cleanly
+	var vis: Node3D = v.get("vis", null)
+	if vis != null:
+		_restore_mesh_recursive(vis, v["orig_meshes"])
+
+func _restore_mesh_recursive(node: Node, orig_map: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var mi_id := mi.get_instance_id()
+		if orig_map.has(mi_id) and mi.mesh != null:
+			var orig_surfs: Array = orig_map[mi_id]
+			var sc := mi.mesh.get_surface_count()
+			var new_mesh := ArrayMesh.new()
+			for s in range(sc):
+				var arrays := mi.mesh.surface_get_arrays(s)
+				if arrays.is_empty():
+					continue
+				if s < orig_surfs.size():
+					arrays[Mesh.ARRAY_VERTEX] = orig_surfs[s].duplicate()
+				var mat := mi.get_active_material(s)
+				new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+				if mat != null:
+					new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+			if new_mesh.get_surface_count() > 0:
+				mi.mesh = new_mesh
+	for ch in node.get_children():
+		_restore_mesh_recursive(ch, orig_map)
+
 func _step_vehicle(delta: float) -> void:
 	var v: Dictionary = vehicles[active_vehicle_idx]
 	var body: CharacterBody3D = v["body"]
 	var spec: Dictionary = v["spec"]
+	var mech: Dictionary = v["mech"]
 	var throttle := (1.0 if (gas_pressed or Input.is_key_pressed(KEY_W)) else 0.0) - (1.0 if (brake_pressed or Input.is_key_pressed(KEY_S)) else 0.0)
 	var steer_in := (1.0 if (steer_left_pressed or Input.is_key_pressed(KEY_A)) else 0.0) - (1.0 if (steer_right_pressed or Input.is_key_pressed(KEY_D)) else 0.0)
+	var eng_mult := maxf(0.28, 1.0 - mech["engine"] * 0.62 - mech["radiator"] * 0.20)
+	var brk_mult := maxf(0.32, 1.0 - mech["brakes"] * 0.58 - mech["tyres"] * 0.18)
+	var steer_mult := maxf(0.38, 1.0 - mech["steering"] * 0.52)
 	var spd: float = v["speed"]
 	if throttle > 0.0:
-		spd = minf(spec["max_spd"], spd + spec["accel"] * delta)
+		spd = minf(spec["max_spd"] * eng_mult, spd + spec["accel"] * eng_mult * delta)
 	elif throttle < 0.0:
-		spd = maxf(-16.0, spd - spec["accel"] * 1.4 * delta)
+		spd = maxf(-16.0 * eng_mult, spd - spec["accel"] * 1.45 * brk_mult * delta)
 	else:
 		spd = move_toward(spd, 0.0, 10.0 * delta)
 	# Water buoyancy & drag in CastleRiver
 	var in_water := body.position.x > 195.0 and body.position.x < 265.0 and absf(body.position.z) < 220.0
 	if in_water:
 		spd *= exp(-delta * 2.5)
+	var eff_steer := clampf(steer_in * steer_mult + mech["steer_pull"] * (1.0 if absf(spd) > 1.5 else 0.0), -1.0, 1.0)
 	if absf(spd) > 0.4:
 		var turn_sign := 1.0 if spd >= 0.0 else -1.0
-		body.rotation.y += steer_in * turn_sign * 1.85 * delta * clampf(absf(spd) / 14.0, 0.25, 1.0)
+		body.rotation.y += eff_steer * turn_sign * 1.85 * delta * clampf(absf(spd) / 14.0, 0.25, 1.0)
+	# Angular velocity from crash impulse & decay
+	body.rotation.y += v["ang_vel"] * delta
+	v["ang_vel"] *= exp(-delta * 3.8)
 	var fwd := Vector3(sin(body.rotation.y), 0.0, cos(body.rotation.y))
-	body.velocity.x = fwd.x * spd
-	body.velocity.z = fwd.z * spd
+	var ovel: Vector3 = v["vel_vec"]
+	var grip := maxf(0.35, 1.0 - mech["tyres"] * 0.55 - mech["suspension"] * 0.25)
+	if ovel.length() > 0.15:
+		ovel *= exp(-delta * (3.6 * grip))
+	else:
+		ovel = Vector3.ZERO
+	# Spawn skidmarks on hard braking / sliding
+	if ((throttle < 0.0 and spd > 9.0) or (absf(eff_steer) > 0.7 and absf(spd) > 13.0) or ovel.length() > 5.0) and body.is_on_floor():
+		if randf() < 0.28:
+			_spawn_skidmark(body.global_position, body.rotation.y)
+	# Suspension pitch/roll spring-damper on visual body
+	var vis: Node3D = v.get("vis", null)
+	if vis != null:
+		v["pitch_vel"] += (-v["pitch"] * 45.0 - v["pitch_vel"] * 6.5 - throttle * 0.25 * (1.0 + mech["suspension"])) * delta
+		v["roll_vel"] += (-v["roll"] * 42.0 - v["roll_vel"] * 6.0 - eff_steer * clampf(absf(spd) / 22.0, 0.0, 1.0) * 0.55) * delta
+		v["pitch"] = clampf(v["pitch"] + v["pitch_vel"] * delta, -0.22, 0.22)
+		v["roll"] = clampf(v["roll"] + v["roll_vel"] * delta, -0.25, 0.25)
+		vis.rotation.x = v["pitch"]
+		vis.rotation.z = v["roll"]
+	body.velocity.x = fwd.x * spd + ovel.x
+	body.velocity.z = fwd.z * spd + ovel.z
 	body.velocity.y = (0.0 - body.position.y) * 4.0 if in_water else (body.velocity.y - 18.0 * delta)
 	if body.is_on_floor() and not in_water:
 		body.velocity.y = -0.5
+	var pre_vel := body.velocity
 	body.move_and_slide()
 	if body.get_slide_collision_count() > 0:
 		for c_idx in range(body.get_slide_collision_count()):
 			var col := body.get_slide_collision(c_idx)
-			if absf(col.get_normal().y) < 0.55 and absf(spd) > 6.0:
-				spd *= -0.25
-				break
+			var n := col.get_normal()
+			if absf(n.y) < 0.55:
+				var impact_spd := absf(pre_vel.dot(n))
+				if impact_spd > 3.2 and v["hit_cooldown"] <= 0.0:
+					v["hit_cooldown"] = 0.16
+					var other_v: Dictionary = {}
+					var collider := col.get_collider()
+					for cand in vehicles:
+						if cand["body"] == collider and cand != v:
+							other_v = cand
+							break
+					_apply_localized_crash_damage(v, col.get_position(), n, impact_spd, other_v)
+					ovel += n * impact_spd * 0.35
+					spd *= -0.22 if pre_vel.dot(fwd) * fwd.dot(n) < 0.0 else 0.72
+					break
+	v["vel_vec"] = ovel
 	v["speed"] = spd
 
 func _step_player(delta: float) -> void:
@@ -1788,6 +2226,9 @@ func _update_camera(delta: float) -> void:
 		camera.position = camera.position.lerp(desired, clampf(delta * 8.0, 0.0, 1.0))
 		camera.look_at(target, Vector3.UP)
 
+	if cam_shake_amp > 0.002:
+		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-0.6, 0.6), randf_range(-1.0, 1.0)) * cam_shake_amp * 0.35
+
 func _update_hud() -> void:
 	var v: Dictionary = vehicles[active_vehicle_idx]
 	var spd_kmh: float = absf(v["speed"]) * 3.6 if in_vehicle else Vector2(player_body.velocity.x, player_body.velocity.z).length() * 3.6
@@ -1799,3 +2240,19 @@ func _update_hud() -> void:
 	var dc := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	var prims := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 	lbl_stats.text = "%d FPS | DC %d | %.1fk Δ" % [Engine.get_frames_per_second(), dc, float(prims) / 1000.0]
+	if lbl_damage != null:
+		var zsum := 0.0
+		for zv in v["zones"].values():
+			zsum += float(zv)
+		var dmg_pct := clampi(int(round((zsum / 13.0) * 100.0)), 0, 100)
+		var mech: Dictionary = v["mech"]
+		var alerts: Array = []
+		if mech["engine"] > 0.25:
+			alerts.append("ENG")
+		if mech["steering"] > 0.25:
+			alerts.append("STEER")
+		if mech["brakes"] > 0.25:
+			alerts.append("BRK")
+		if mech["radiator"] > 0.25:
+			alerts.append("RAD")
+		lbl_damage.text = "DMG %d%%" % dmg_pct if alerts.is_empty() else "DMG %d%% [%s]" % [dmg_pct, ",".join(alerts)]
