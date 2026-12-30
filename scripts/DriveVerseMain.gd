@@ -5,18 +5,39 @@ extends Node3D
 # 2048x2048 real-time directional sun shadows, ACES Filmic, HDR Bloom, 2x MSAA.
 
 const VEHICLE_FLEET := [
-	{"name": "Lamborghini Aventador", "glb": "res://assets/lamborghini_aventador.glb", "len": 4.78, "w": 2.03, "h": 1.14, "max_spd": 92.0, "accel": 28.0, "is_bus": false},
-	{"name": "Range Rover Sport", "glb": "res://assets/range_rover_sport.glb", "len": 4.95, "w": 2.05, "h": 1.82, "max_spd": 64.0, "accel": 18.0, "is_bus": false},
-	{"name": "Nissan Skyline R34", "glb": "res://assets/nissan_r34_ff.glb", "len": 4.60, "w": 1.78, "h": 1.36, "max_spd": 82.0, "accel": 25.0, "is_bus": false},
-	{"name": "Nissan GT-R Patrol", "glb": "res://assets/nissan_gtr_patrol_2013.glb", "len": 4.69, "w": 1.89, "h": 1.42, "max_spd": 86.0, "accel": 26.0, "is_bus": false},
-	{"name": "Laksana SR2 Coach Bus", "glb": "res://assets/laksana_sr2_bus.glb", "len": 12.00, "w": 2.55, "h": 3.70, "max_spd": 40.0, "accel": 10.0, "is_bus": true},
-	{"name": "Toyota Hilux 2022", "glb": "res://assets/toyota_hilux_2022.glb", "len": 5.33, "w": 1.86, "h": 1.82, "max_spd": 54.0, "accel": 15.0, "is_bus": false},
-	{"name": "Toyota Alphard 2025", "glb": "res://assets/toyota_alphard_2025.glb", "len": 5.01, "w": 1.85, "h": 1.95, "max_spd": 52.0, "accel": 14.0, "is_bus": false},
-	{"name": "Tata Safari 2021", "glb": "res://assets/tata_safari_2021.glb", "len": 4.66, "w": 1.89, "h": 1.79, "max_spd": 52.0, "accel": 14.5, "is_bus": false},
-	{"name": "MG Hector", "glb": "res://assets/mg_hector.glb", "len": 4.70, "w": 1.84, "h": 1.76, "max_spd": 52.0, "accel": 14.5, "is_bus": false},
-	{"name": "Suzuki Swift 2022", "glb": "res://assets/suzuki_swift_2022.glb", "len": 3.85, "w": 1.73, "h": 1.53, "max_spd": 48.0, "accel": 15.0, "is_bus": false},
-	{"name": "City Taxi", "glb": "res://assets/city_taxi.glb", "len": 4.87, "w": 1.85, "h": 1.48, "max_spd": 50.0, "accel": 14.0, "is_bus": false},
-	{"name": "Tata Tiago", "glb": "res://assets/tata_tiago.glb", "len": 3.77, "w": 1.68, "h": 1.54, "max_spd": 45.0, "accel": 13.5, "is_bus": false}
+	{"name": "Lamborghini Aventador", "glb": "res://assets/lamborghini_aventador.glb", "len": 4.78, "w": 2.03, "h": 1.14, "max_spd": 97.2, "accel": 28.0, "is_bus": false},
+	{"name": "Liberty Walk Ferrari F40", "glb": "res://assets/lb_ferrari_f40.glb", "len": 4.43, "w": 1.98, "h": 1.12, "max_spd": 90.0, "accel": 26.5, "is_bus": false},
+	{"name": "Porsche 911 Carrera 4S", "glb": "res://assets/toyota_altezza_trd.glb", "len": 4.52, "w": 1.85, "h": 1.30, "max_spd": 85.5, "accel": 25.0, "is_bus": false},
+	{"name": "Audi R8 V10 Plus", "glb": "res://assets/lamborghini_aventador.glb", "len": 4.43, "w": 1.94, "h": 1.24, "max_spd": 91.6, "accel": 27.0, "is_bus": false},
+	{"name": "Audi S5 Cabriolet 2020", "glb": "res://assets/audi_s5_cabriolet_2020.glb", "len": 4.70, "w": 1.85, "h": 1.38, "max_spd": 69.4, "accel": 21.0, "is_bus": false},
+	{"name": "2015 Dodge Challenger", "glb": "res://assets/dodge_challenger_lb.glb", "len": 5.02, "w": 1.92, "h": 1.46, "max_spd": 77.8, "accel": 23.0, "is_bus": false},
+	{"name": "Nissan GT-R NISMO", "glb": "res://assets/nissan_gtr_patrol_2013.glb", "len": 4.69, "w": 1.89, "h": 1.37, "max_spd": 87.5, "accel": 27.5, "is_bus": false},
+	{"name": "Nissan Skyline GT-R R34", "glb": "res://assets/nissan_r34_ff.glb", "len": 4.60, "w": 1.78, "h": 1.36, "max_spd": 69.4, "accel": 22.5, "is_bus": false},
+	{"name": "Toyota Altezza TRD", "glb": "res://assets/toyota_altezza_trd.glb", "len": 4.40, "w": 1.72, "h": 1.41, "max_spd": 65.3, "accel": 19.5, "is_bus": false},
+	{"name": "MG Hector", "glb": "res://assets/mg_hector.glb", "len": 4.70, "w": 1.84, "h": 1.76, "max_spd": 54.2, "accel": 15.0, "is_bus": false},
+	{"name": "Maruti Suzuki Ertiga", "glb": "res://assets/suzuki_ertiga_2022.glb", "len": 4.39, "w": 1.74, "h": 1.69, "max_spd": 47.2, "accel": 13.5, "is_bus": false},
+	{"name": "Tata Safari 2021", "glb": "res://assets/tata_safari_2021.glb", "len": 4.66, "w": 1.89, "h": 1.79, "max_spd": 48.6, "accel": 14.5, "is_bus": false},
+	{"name": "BMW X7", "glb": "res://assets/bmw_x7_2019.glb", "len": 5.18, "w": 2.00, "h": 1.84, "max_spd": 69.4, "accel": 20.0, "is_bus": false},
+	{"name": "Mercedes-AMG G 63", "glb": "res://assets/toyota_hilux_2022.glb", "len": 4.87, "w": 1.98, "h": 1.97, "max_spd": 61.1, "accel": 21.5, "is_bus": false},
+	{"name": "Range Rover Sport", "glb": "res://assets/range_rover_sport.glb", "len": 4.95, "w": 2.05, "h": 1.82, "max_spd": 69.4, "accel": 20.0, "is_bus": false},
+	{"name": "Toyota Alphard 2025", "glb": "res://assets/toyota_alphard_2025.glb", "len": 5.01, "w": 1.85, "h": 1.95, "max_spd": 50.0, "accel": 15.0, "is_bus": false},
+	{"name": "Toyota Innova Zenix 2023", "glb": "res://assets/toyota_innova_zenix_2023.glb", "len": 4.76, "w": 1.85, "h": 1.79, "max_spd": 50.0, "accel": 14.5, "is_bus": false},
+	{"name": "Toyota Hilux 2022", "glb": "res://assets/toyota_hilux_2022.glb", "len": 5.33, "w": 1.86, "h": 1.82, "max_spd": 50.0, "accel": 14.0, "is_bus": false},
+	{"name": "Toyota Tacoma 2024", "glb": "res://assets/toyota_tacoma_2024.glb", "len": 5.41, "w": 1.98, "h": 1.88, "max_spd": 51.4, "accel": 16.0, "is_bus": false},
+	{"name": "Ford Mondeo City Taxi", "glb": "res://assets/city_taxi.glb", "len": 4.87, "w": 1.85, "h": 1.48, "max_spd": 58.3, "accel": 15.5, "is_bus": false},
+	{"name": "Chevrolet Malibu Taxi", "glb": "res://assets/malibu_taxi.glb", "len": 4.93, "w": 1.85, "h": 1.46, "max_spd": 58.3, "accel": 15.5, "is_bus": false},
+	{"name": "Indian Auto-Rickshaw", "glb": "res://assets/autorikshaw_indian_tuktuk.glb", "len": 2.635, "w": 1.30, "h": 1.71, "max_spd": 22.0, "accel": 10.0, "is_bus": false},
+	{"name": "Laksana SR2 Coach Bus", "glb": "res://assets/laksana_sr2_bus.glb", "len": 12.00, "w": 2.55, "h": 3.70, "max_spd": 34.0, "accel": 9.5, "is_bus": true},
+	{"name": "Kawasaki Ninja ZX-10R", "glb": "res://assets/kawasaki_ninja_3d.glb", "len": 2.085, "w": 0.75, "h": 1.185, "max_spd": 83.0, "accel": 29.0, "is_bus": false},
+	{"name": "Maruti Alto 800", "glb": "res://assets/tata_tiago.glb", "len": 3.77, "w": 1.68, "h": 1.54, "max_spd": 38.9, "accel": 11.5, "is_bus": false},
+	{"name": "Tata Tiago", "glb": "res://assets/tata_tiago.glb", "len": 3.77, "w": 1.68, "h": 1.54, "max_spd": 41.7, "accel": 12.5, "is_bus": false},
+	{"name": "Maruti Suzuki Swift", "glb": "res://assets/suzuki_swift_2022.glb", "len": 3.85, "w": 1.73, "h": 1.53, "max_spd": 45.8, "accel": 14.0, "is_bus": false},
+	{"name": "Nissan March 12SR", "glb": "res://assets/nissan_march_12sr.glb", "len": 3.72, "w": 1.66, "h": 1.52, "max_spd": 48.6, "accel": 14.5, "is_bus": false},
+	{"name": "Toyota Corolla 2017", "glb": "res://assets/toyota_corolla_2017.glb", "len": 4.62, "w": 1.77, "h": 1.47, "max_spd": 54.2, "accel": 15.0, "is_bus": false},
+	{"name": "Nissan GT-R Patrol 2013", "glb": "res://assets/nissan_gtr_patrol_2013.glb", "len": 4.69, "w": 1.89, "h": 1.42, "max_spd": 87.5, "accel": 27.0, "is_bus": false},
+	{"name": "Lexus LFA Patrol", "glb": "res://assets/lexus_lfa_2012_patrol.glb", "len": 4.50, "w": 1.90, "h": 1.24, "max_spd": 90.3, "accel": 26.5, "is_bus": false},
+	{"name": "Ford Shelby GT500 Patrol", "glb": "res://assets/ford_shelby_gt500_patrol.glb", "len": 4.81, "w": 1.94, "h": 1.40, "max_spd": 80.6, "accel": 25.0, "is_bus": false},
+	{"name": "City Ambulance 108", "glb": "res://assets/ambulance_shvan92.glb", "len": 5.05, "w": 1.88, "h": 2.45, "max_spd": 42.0, "accel": 12.0, "is_bus": false}
 ]
 
 var sun_light: DirectionalLight3D
@@ -353,7 +374,7 @@ func _spawn_vehicles() -> void:
 	for i in range(VEHICLE_FLEET.size()):
 		var spec: Dictionary = VEHICLE_FLEET[i]
 		var body := CharacterBody3D.new()
-		body.position = Vector3(float(i % 4) * 7.5 - 10.0, 0.4, 8.0 + float(i / 4) * 14.0)
+		body.position = Vector3(float(i % 4) * 7.5 - 10.0, 0.4, 12.0 + float(i / 4) * 16.0)
 		if i == 0:
 			body.position = Vector3(0.0, 0.4, 4.0)
 		var cs := CollisionShape3D.new()
