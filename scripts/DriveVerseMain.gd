@@ -162,7 +162,7 @@ func _setup_environment() -> void:
 	sun_light.directional_shadow_blend_splits = true
 	add_child(sun_light)
 
-func _load_glb_normalized(path: String, target_size: Vector3) -> Node3D:
+func _load_glb_normalized(path: String, target_size: Vector3, fit_mode: String = "z") -> Node3D:
 	if not ResourceLoader.exists(path):
 		var stem := path.get_file().get_basename()
 		var candidate := "res://assets/" + stem + "/scene.gltf"
@@ -208,16 +208,27 @@ func _load_glb_normalized(path: String, target_size: Vector3) -> Node3D:
 	var inst := packed.instantiate() as Node3D
 	if inst == null:
 		return null
-	var aabb := _compute_mesh_aabb(inst)
+	var holder := Node3D.new()
+	holder.add_child(inst)
+	var aabb := _compute_mesh_aabb(holder)
 	if aabb.size.length() > 0.001:
 		var scale_f: float = target_size.z / maxf(0.01, aabb.size.z)
-		if target_size.z <= 0.01:
+		if fit_mode == "contain":
+			var sx: float = target_size.x / maxf(0.01, aabb.size.x)
+			var sy: float = target_size.y / maxf(0.01, aabb.size.y)
+			var sz: float = target_size.z / maxf(0.01, aabb.size.z)
+			scale_f = minf(sx, minf(sy, sz))
+		elif fit_mode == "y" or target_size.z <= 0.01:
 			scale_f = target_size.y / maxf(0.01, aabb.size.y)
-		inst.scale = Vector3.ONE * scale_f
+		else:
+			# Prevent ultra-thin Z assets from exploding vertically
+			if target_size.y > 0.01 and aabb.size.y * scale_f > target_size.y * 2.2:
+				scale_f = target_size.y / maxf(0.01, aabb.size.y)
+		holder.scale = Vector3.ONE * scale_f
 		var center := aabb.get_center() * scale_f
 		var min_y := aabb.position.y * scale_f
-		inst.position = Vector3(-center.x, -min_y, -center.z)
-	return inst
+		holder.position = Vector3(-center.x, -min_y, -center.z)
+	return holder
 
 func _upgrade_vehicle_materials(root: Node) -> void:
 	if root is MeshInstance3D:
@@ -271,22 +282,128 @@ func _upgrade_vehicle_materials(root: Node) -> void:
 	for child in root.get_children():
 		_upgrade_vehicle_materials(child)
 
-func _compute_mesh_aabb(node: Node) -> AABB:
+func _compute_mesh_aabb(node: Node, parent_xform: Transform3D = Transform3D.IDENTITY, include_self: bool = false) -> AABB:
 	var combined := AABB()
 	var has_any := false
+	var cur_xform := parent_xform
+	if include_self and node is Node3D:
+		cur_xform = parent_xform * (node as Node3D).transform
+	if include_self and node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		combined = cur_xform * (node as MeshInstance3D).mesh.get_aabb()
+		has_any = true
 	for child in node.get_children():
-		if child is MeshInstance3D and child.mesh != null:
-			var b: AABB = child.mesh.get_aabb()
-			if not has_any:
-				combined = b
-				has_any = true
-			else:
-				combined = combined.merge(b)
-		var sub := _compute_mesh_aabb(child)
-		if sub.size.length() > 0.001:
+		var sub := _compute_mesh_aabb(child, cur_xform, true)
+		if sub.size.length() > 0.0001:
 			combined = sub if not has_any else combined.merge(sub)
 			has_any = true
 	return combined
+
+func _flatten_grass_or_terrain_mesh(mi: MeshInstance3D, node_xform: Transform3D, target_y: float) -> void:
+	# Flattens any elevated hill/terrain/grass slab mesh so its grass sits flush at ground level
+	if mi.mesh == null or not (mi.mesh is ArrayMesh):
+		return
+	var src_mesh := mi.mesh as ArrayMesh
+	var inv_xform := node_xform.affine_inverse()
+	var new_mesh := ArrayMesh.new()
+	var surf_count := src_mesh.get_surface_count()
+	var modified := false
+	for s in range(surf_count):
+		var arrays := src_mesh.surface_get_arrays(s)
+		if arrays.is_empty():
+			continue
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if verts.is_empty():
+			continue
+		var min_wy := 1e9
+		var max_wy := -1e9
+		for i in range(verts.size()):
+			var wy := (node_xform * verts[i]).y
+			if wy < min_wy:
+				min_wy = wy
+			if wy > max_wy:
+				max_wy = wy
+		var span_y := maxf(0.001, max_wy - min_wy)
+		if span_y > 0.25 or min_wy > target_y + 0.12 or min_wy < target_y - 0.15:
+			modified = true
+			var new_verts := PackedVector3Array()
+			new_verts.resize(verts.size())
+			for i in range(verts.size()):
+				var wp := node_xform * verts[i]
+				# Compress vertical elevation into a flat ground-hugging grass layer [target_y + 0.01 .. target_y + 0.08]
+				var t := clampf((wp.y - min_wy) / span_y, 0.0, 1.0)
+				wp.y = target_y + 0.01 + t * 0.07
+				new_verts[i] = inv_xform * wp
+			arrays[Mesh.ARRAY_VERTEX] = new_verts
+		var prim := src_mesh.surface_get_primitive_type(s)
+		new_mesh.add_surface_from_arrays(prim, arrays)
+		var mat := src_mesh.surface_get_material(s)
+		if mat != null:
+			new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+	if modified:
+		mi.mesh = new_mesh
+
+func _ground_forest_to_level(holder: Node3D, target_y: float = 0.0, flatten_terrain: bool = true) -> void:
+	# Ensures every tree, bush, grass clump, and forest terrain inside a loaded GLB sits flush at ground level (no floating grass or elevated hills)
+	if holder == null:
+		return
+	# Descend past single-child wrapper nodes (Sketchfab_model -> root -> Scene) to find the object group
+	var group_node: Node = holder
+	var group_xform: Transform3D = holder.transform
+	for _depth in range(8):
+		var node3d_children: Array[Node3D] = []
+		for ch in group_node.get_children():
+			if ch is Node3D:
+				node3d_children.append(ch as Node3D)
+		if node3d_children.size() == 1 and not (node3d_children[0] is MeshInstance3D):
+			group_node = node3d_children[0]
+			group_xform = group_xform * (group_node as Node3D).transform
+		else:
+			break
+
+	var total_aabb := _compute_mesh_aabb(holder, holder.transform, true)
+	var total_span := maxf(0.1, maxf(total_aabb.size.x, total_aabb.size.z))
+	if absf(group_xform.basis.determinant()) < 1e-8:
+		return
+	var inv_group_basis: Basis = group_xform.basis.inverse()
+
+	for ch in group_node.get_children():
+		if not (ch is Node3D):
+			continue
+		var obj := ch as Node3D
+		var obj_aabb := _compute_mesh_aabb(obj, group_xform, true)
+		if obj_aabb.size.length() < 0.0001:
+			continue
+		var nm := obj.name.to_lower()
+		# Skip standalone tree canopies/leaves so they stay attached to their trunks
+		if nm.contains("leaf") or nm.contains("leaves") or nm.contains("canopy") or nm.contains("crown") or nm.contains("needle"):
+			continue
+		var is_terrain_name := nm.contains("terrain") or nm.contains("ground") or nm.contains("hill") or nm.contains("landscape") or nm.contains("floor") or nm.contains("plane") or nm.contains("soil") or nm.contains("meadow") or nm.contains("field")
+		var is_wide_ground := maxf(obj_aabb.size.x, obj_aabb.size.z) > total_span * 0.55 and obj_aabb.size.y < maxf(obj_aabb.size.x, obj_aabb.size.z) * 0.65
+		if flatten_terrain and (is_terrain_name or is_wide_ground):
+			# Flatten elevated hill/ground slabs so grass lies flat on the real ground level
+			var stack: Array = [[obj, group_xform * obj.transform]]
+			while not stack.is_empty():
+				var pair: Array = stack.pop_back()
+				var cur_n: Node = pair[0]
+				var cur_xf: Transform3D = pair[1]
+				if cur_n is MeshInstance3D:
+					_flatten_grass_or_terrain_mesh(cur_n as MeshInstance3D, cur_xf, target_y)
+				for sub_c in cur_n.get_children():
+					if sub_c is Node3D:
+						stack.append([sub_c, cur_xf * (sub_c as Node3D).transform])
+		else:
+			# Snap every tree, bush, grass clump, and rock firmly onto target_y (embedded 5cm to prevent any air gap)
+			var embed := 0.02 if (nm.contains("grass") or nm.contains("flower") or nm.contains("fern") or nm.contains("bush")) else 0.06
+			var dy := (target_y - embed) - obj_aabb.position.y
+			if absf(dy) > 0.02:
+				obj.position += inv_group_basis * Vector3(0.0, dy, 0.0)
+
+	# Final safety pass: ensure the entire holder rests firmly on target_y with zero air gap
+	var final_aabb := _compute_mesh_aabb(holder, holder.transform, true)
+	if final_aabb.size.length() > 0.001:
+		var final_dy := (target_y - 0.04) - final_aabb.position.y
+		if absf(final_dy) > 0.02:
+			holder.position.y += final_dy
 
 func _make_box(pos: Vector3, sz: Vector3, col: Color, rough: float = 0.78, metal: float = 0.02, solid: bool = true, yaw: float = 0.0) -> Node3D:
 	var holder: Node3D = StaticBody3D.new() if solid else Node3D.new()
@@ -1014,7 +1131,7 @@ func _build_open_world() -> void:
 			b_idx += 1
 			var pack_path := "res://assets/building_pack_%d.glb" % ((b_idx % 6) + 1)
 			var bh := 28.0 + float((b_idx * 11) % 34)
-			var b_node := _load_glb_normalized(pack_path, Vector3(26.0, bh, 26.0))
+			var b_node := _load_glb_normalized(pack_path, Vector3(26.0, bh, 26.0), "contain")
 			if b_node != null:
 				var wrap := StaticBody3D.new()
 				wrap.position = Vector3(bx, 0.0, bz)
@@ -1041,9 +1158,10 @@ func _build_open_world() -> void:
 	_make_box(Vector3(40.0, 0.06, -40.0), Vector3(48.0, 0.12, 48.0), Color(0.20, 0.44, 0.22), 0.90, 0.0, true)
 	_make_box(Vector3(40.0, 0.13, -40.0), Vector3(4.5, 0.04, 48.0), Color(0.76, 0.72, 0.64), 0.88, 0.0, false)
 	_make_box(Vector3(40.0, 0.13, -40.0), Vector3(48.0, 0.04, 4.5), Color(0.76, 0.72, 0.64), 0.88, 0.0, false)
-	for p_pos in [Vector3(24.0, 0.0, -56.0), Vector3(56.0, 0.0, -56.0), Vector3(24.0, 0.0, -24.0), Vector3(56.0, 0.0, -24.0), Vector3(92.0, 0.0, -70.0), Vector3(92.0, 0.0, -10.0), Vector3(92.0, 0.0, 50.0), Vector3(92.0, 0.0, 110.0)]:
-		var p_tree := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(11.0, 9.5, 11.0))
+	for p_pos in [Vector3(24.0, 0.12, -56.0), Vector3(56.0, 0.12, -56.0), Vector3(24.0, 0.12, -24.0), Vector3(56.0, 0.12, -24.0), Vector3(92.0, 0.0, -70.0), Vector3(92.0, 0.0, -10.0), Vector3(92.0, 0.0, 50.0), Vector3(92.0, 0.0, 110.0)]:
+		var p_tree := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(11.0, 9.5, 11.0), "contain")
 		if p_tree != null:
+			_ground_forest_to_level(p_tree, 0.0, true)
 			var ptw := Node3D.new()
 			ptw.position = p_pos
 			ptw.add_child(p_tree)
@@ -1082,8 +1200,9 @@ func _build_open_world() -> void:
 		_make_box(Vector3(189.0, 0.08, z0 + 27.0), Vector3(7.2, 0.16, 54.0), Color(0.60, 0.58, 0.55), 0.86, 0.0, true)
 		# Keep trees along the waterfront promenade
 		for t_i in range(2):
-			var wt := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(8.5, 7.8, 8.5))
+			var wt := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(8.5, 7.8, 8.5), "contain")
 			if wt != null:
+				_ground_forest_to_level(wt, 0.0, true)
 				var wtw := Node3D.new()
 				wtw.position = Vector3(189.6, 0.16, z0 + 14.0 + float(t_i) * 26.0)
 				wtw.add_child(wt)
@@ -1133,28 +1252,33 @@ func _build_open_world() -> void:
 		{"glb": "res://assets/forest_waterfall_house (1).glb", "pos": Vector3(95.0, 0.0, 505.0), "size": Vector3(110.0, 22.0, 110.0)}
 	]
 	for lm in landmarks:
-		var lnode := _load_glb_normalized(lm["glb"], lm["size"])
+		var lnode := _load_glb_normalized(lm["glb"], lm["size"], "contain")
 		if lnode != null:
+			if String(lm["glb"]).to_lower().contains("forest"):
+				_ground_forest_to_level(lnode, 0.0, true)
 			var lwrap := Node3D.new()
 			lwrap.position = lm["pos"]
 			lwrap.add_child(lnode)
 			add_child(lwrap)
 
-	# 6. Northern Always-Wet Glistening Mountains + Real 3D Forest Trees with Solid Trunk Colliders
+	# 6. Northern Always-Wet Glistening Mountains + Ground-Level 3D Forest Trees with Solid Trunk Colliders
 	for m in range(18):
 		var mx := -460.0 + float(m) * 56.0
 		if absf(mx) < 55.0:
 			continue
-		var mz := -390.0 - float((m * 37) % 180)
+		var mz := -445.0 - float((m * 37) % 160)
 		var mh := 24.0 + float((m * 19) % 34)
 		_make_gable_prism(Vector3(mx, mh * 0.5, mz), Vector3(68.0, mh, 62.0), Color(0.18, 0.22, 0.24), 0.16, float(m) * 0.5)
+	# Flat ground-level forest grass floor (y=0.0) so every tree & grass clump sits flush with zero floating gaps
+	_make_box(Vector3(0.0, 0.01, -335.0), Vector3(600.0, 0.04, 150.0), Color(0.18, 0.36, 0.16), 0.94, 0.0, false)
 	for t in range(14):
 		var tx := -260.0 + float(t) * 40.0
 		if absf(tx) < 34.0:
 			continue
-		var tz := -320.0 - float((t * 29) % 140)
-		var fnode := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(22.0, 16.0, 22.0))
+		var tz := -285.0 - float((t * 29) % 105)
+		var fnode := _load_glb_normalized("res://assets/forest_trees_scene.glb", Vector3(22.0, 16.0, 22.0), "contain")
 		if fnode != null:
+			_ground_forest_to_level(fnode, 0.0, true)
 			var twrap := StaticBody3D.new()
 			twrap.position = Vector3(tx, 0.0, tz)
 			twrap.add_child(fnode)
