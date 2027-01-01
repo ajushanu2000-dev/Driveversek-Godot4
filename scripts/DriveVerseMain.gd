@@ -48,7 +48,7 @@ var camera: Camera3D
 
 const DAY_NAMES := ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 var current_day: int = 1
-var time_of_day_hours: float = 15.2
+var time_of_day_hours: float = 16.4
 var day_banner_timer: float = 0.0
 var in_vehicle: bool = true
 var active_vehicle_idx: int = 0
@@ -1087,6 +1087,274 @@ func _build_right_bank_courtyard_apartments() -> void:
 			_make_box(Vector3(cx + ct.x, 1.6, cz + ct.y), Vector3(0.45, 3.2, 0.45), Color(0.36, 0.24, 0.14), 0.90, 0.0, false)
 			_make_box(Vector3(cx + ct.x, 4.1, cz + ct.y), Vector3(3.4, 2.8, 3.4), Color(0.16, 0.42, 0.18), 0.88, 0.0, false)
 
+func _make_curved_roof(pos: Vector3, w: float, d: float, h: float, col: Color, rough: float = 0.42, metal: float = 0.14) -> void:
+	# Multi-tier swept curved roof (upturned eaves + concave ridge) for Courtyard Chain halls
+	_make_box(Vector3(pos.x, pos.y + 0.16, pos.z), Vector3(w + 1.5, 0.30, d + 1.4), col, rough, metal, false)
+	_make_box(Vector3(pos.x, pos.y + 0.48, pos.z), Vector3(w + 0.55, 0.38, d + 0.55), col, rough, metal, false)
+	_make_gable_prism(Vector3(pos.x, pos.y + 0.65 + h * 0.5, pos.z), Vector3(w - 0.15, h, d - 0.15), col, rough, 0.0)
+	# Swept ridge beam & upturned corner tips
+	_make_box(Vector3(pos.x, pos.y + 0.65 + h + 0.14, pos.z), Vector3(w + 0.35, 0.28, 0.42), col.lightened(0.08), rough, metal, false)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_make_box(Vector3(pos.x + sx * (w * 0.5 + 0.72), pos.y + 0.34, pos.z + sz * (d * 0.5 + 0.65)), Vector3(0.65, 0.22, 0.65), col.lightened(0.10), rough, metal, false)
+
+func _build_contour_hillside_neighborhood() -> void:
+	# Mediterranean Coastal Contour-Development Neighborhood on a steep hill by the sea
+	# Centered at (-280, 410) with golden sand beach & sea to the south
+	var hx := -280.0
+	var hz := 410.0
+
+	# 1. Shimmering Sea & Strip of Golden Sand Beach at the bottom of the hill
+	var sea_mat := StandardMaterial3D.new()
+	sea_mat.albedo_color = Color(0.05, 0.34, 0.54, 0.90)
+	sea_mat.roughness = 0.07
+	sea_mat.metallic = 0.18
+	sea_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var sea_mi := MeshInstance3D.new()
+	var sea_bm := BoxMesh.new()
+	sea_bm.size = Vector3(360.0, 0.22, 260.0)
+	sea_bm.material = sea_mat
+	sea_mi.mesh = sea_bm
+	sea_mi.position = Vector3(hx, -0.04, hz + 235.0)
+	add_child(sea_mi)
+	# Strip of warm golden sand along the base of the hillside
+	_make_box(Vector3(hx, 0.08, hz + 106.0), Vector3(260.0, 0.22, 26.0), Color(0.89, 0.80, 0.58), 0.92, 0.0, true)
+
+	# 2. Steep Terraced Hill Core + Concentric Contour Ring Streets (each 8m higher, like hiking-map rings)
+	var tiers := [
+		{"y": 8.0,  "r": 86.0, "houses": 14},
+		{"y": 16.0, "r": 64.0, "houses": 11},
+		{"y": 24.0, "r": 42.0, "houses": 8}
+	]
+	var hill_col := Color(0.46, 0.43, 0.34)
+	var road_col := Color(0.70, 0.67, 0.60)
+	var stone_wall_col := Color(0.64, 0.60, 0.53)
+	var vine_col := Color(0.18, 0.46, 0.17)
+	var house_cols := [
+		Color(0.96, 0.95, 0.92), # White
+		Color(0.94, 0.88, 0.76), # Cream
+		Color(0.93, 0.75, 0.72)  # Soft Pink
+	]
+	var orange_tile := Color(0.82, 0.36, 0.16)
+	var flat_roof_col := Color(0.93, 0.91, 0.86)
+	var garden_grass := Color(0.24, 0.50, 0.20)
+
+	# Solid terraced hill body (8m steps up to 32m summit)
+	var tier_cyls := [
+		{"r_bot": 100.0, "r_top": 90.0, "y": 4.0,  "h": 8.0},
+		{"r_bot": 78.0,  "r_top": 68.0, "y": 12.0, "h": 8.0},
+		{"r_bot": 56.0,  "r_top": 46.0, "y": 20.0, "h": 8.0},
+		{"r_bot": 34.0,  "r_top": 24.0, "y": 28.0, "h": 8.0}
+	]
+	for tc in tier_cyls:
+		var sb := StaticBody3D.new()
+		sb.position = Vector3(hx, float(tc["y"]), hz)
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.bottom_radius = float(tc["r_bot"])
+		cm.top_radius = float(tc["r_top"])
+		cm.height = float(tc["h"])
+		cm.radial_segments = 32
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = hill_col
+		mat.roughness = 0.92
+		cm.material = mat
+		mi.mesh = cm
+		sb.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var sh := CylinderShape3D.new()
+		sh.radius = float(tc["r_top"])
+		sh.height = float(tc["h"])
+		cs.shape = sh
+		sb.add_child(cs)
+		add_child(sb)
+
+	# 3. Contour Ring Streets + Houses + Small Gardens + Low Stone Walls & Vine Rows between every tier
+	for ti in range(tiers.size()):
+		var ty: float = float(tiers[ti]["y"])
+		var tr: float = float(tiers[ti]["r"])
+		var h_count: int = int(tiers[ti]["houses"])
+		# Paved contour ring street around the hill at constant height ty (28 segments forming a smooth ring)
+		var ring_segs := 28
+		var seg_len := (TAU * tr) / float(ring_segs) + 0.9
+		for s in range(ring_segs):
+			var ang := (float(s) / float(ring_segs)) * TAU
+			var rx := hx + cos(ang) * tr
+			var rz := hz + sin(ang) * tr
+			_make_box(Vector3(rx, ty + 0.12, rz), Vector3(6.8, 0.24, seg_len), road_col, 0.86, 0.0, true, -ang)
+			# Low stone retaining wall on the uphill edge between this street and the next tier
+			var wr := tr - 5.2
+			var wx := hx + cos(ang) * wr
+			var wz := hz + sin(ang) * wr
+			var w_len := (TAU * wr) / float(ring_segs) + 0.5
+			_make_box(Vector3(wx, ty + 0.65, wz), Vector3(0.75, 1.15, w_len), stone_wall_col, 0.90, 0.0, true, -ang)
+			# Lines of green vines along the slope between the streets
+			var vr := tr - 6.8
+			var vx := hx + cos(ang) * vr
+			var vz := hz + sin(ang) * vr
+			_make_box(Vector3(vx, ty + 2.4, vz), Vector3(1.15, 1.25, w_len * 0.86), vine_col, 0.88, 0.0, false, -ang)
+			_make_box(Vector3(vx, ty + 4.8, vz), Vector3(1.15, 1.20, w_len * 0.82), vine_col.darkened(0.08), 0.88, 0.0, false, -ang)
+
+		# White, cream, and pink houses lining the outer/seaward side of each contour street
+		# Low height (4.6-5.4m) so every tier looks cleanly out over the roofs of the tier below
+		for hi in range(h_count):
+			var ang := (float(hi) / float(h_count)) * TAU + float(ti) * 0.22
+			var hr := tr + 5.8
+			var px := hx + cos(ang) * hr
+			var pz := hz + sin(ang) * hr
+			var h_col: Color = house_cols[(ti * 5 + hi) % house_cols.size()]
+			var hh := 4.4 + float((ti + hi) % 3) * 0.45
+			var hw := 6.6
+			var hd := 7.8
+			var yaw := -ang
+			# House body
+			_make_box(Vector3(px, ty + hh * 0.5, pz), Vector3(hw, hh, hd), h_col, 0.82, 0.0, true, yaw)
+			# Alternating orange clay tile gable roof vs flat whitewashed terrace roof
+			if (ti + hi) % 2 == 0:
+				_make_gable_prism(Vector3(px, ty + hh + 1.05, pz), Vector3(hw + 0.55, 2.1, hd + 0.55), orange_tile, 0.74, yaw)
+			else:
+				_make_box(Vector3(px, ty + hh + 0.28, pz), Vector3(hw + 0.25, 0.56, hd + 0.25), flat_roof_col, 0.80, 0.0, false, yaw)
+			# Small garden beside every house (green lawn + flowering bush)
+			var g_ang := ang + (TAU / float(h_count)) * 0.48
+			var gx := hx + cos(g_ang) * (hr - 0.6)
+			var gz := hz + sin(g_ang) * (hr - 0.6)
+			_make_box(Vector3(gx, ty + 0.14, gz), Vector3(3.8, 0.24, 3.8), garden_grass, 0.92, 0.0, false, -g_ang)
+			_make_box(Vector3(gx, ty + 0.85, gz), Vector3(1.5, 1.35, 1.5), vine_col, 0.88, 0.0, false, -g_ang)
+			_make_box(Vector3(gx + 0.6, ty + 0.55, gz - 0.5), Vector3(0.75, 0.55, 0.75), Color(0.92, 0.42, 0.58), 0.85, 0.0, false)
+
+	# 4. White Church with a Blue Dome crowning the top of the hill (y = 32.0)
+	var sy := 32.0
+	_make_box(Vector3(hx, sy + 0.18, hz), Vector3(26.0, 0.36, 26.0), road_col, 0.86, 0.0, true)
+	# Whitewashed church nave & cross-wing
+	_make_box(Vector3(hx, sy + 3.6, hz), Vector3(12.0, 7.2, 16.5), Color(0.98, 0.98, 0.97), 0.76, 0.0, true)
+	_make_box(Vector3(hx, sy + 3.2, hz), Vector3(16.0, 6.4, 8.8), Color(0.98, 0.98, 0.97), 0.76, 0.0, true)
+	# Arched doorway & bell-gable facade facing the sea (+Z)
+	_make_box(Vector3(hx, sy + 1.8, hz + 8.35), Vector3(2.4, 3.4, 0.25), Color(0.14, 0.32, 0.62), 0.55, 0.05, false)
+	_make_box(Vector3(hx, sy + 8.4, hz + 7.6), Vector3(4.2, 2.8, 0.85), Color(0.98, 0.98, 0.97), 0.76, 0.0, false)
+	_make_box(Vector3(hx, sy + 10.6, hz + 7.6), Vector3(0.28, 1.8, 0.28), Color(0.96, 0.86, 0.38), 0.30, 0.75, false)
+	_make_box(Vector3(hx, sy + 11.0, hz + 7.6), Vector3(1.1, 0.24, 0.24), Color(0.96, 0.86, 0.38), 0.30, 0.75, false)
+	# Drum & Vivid Cobalt Blue Dome on top
+	var drum_mi := MeshInstance3D.new()
+	var drum_m := CylinderMesh.new()
+	drum_m.top_radius = 4.2
+	drum_m.bottom_radius = 4.4
+	drum_m.height = 3.2
+	drum_m.radial_segments = 24
+	var white_m := StandardMaterial3D.new()
+	white_m.albedo_color = Color(0.98, 0.98, 0.97)
+	white_m.roughness = 0.72
+	drum_m.material = white_m
+	drum_mi.mesh = drum_m
+	drum_mi.position = Vector3(hx, sy + 8.6, hz)
+	add_child(drum_mi)
+	var dome_mi := MeshInstance3D.new()
+	var dome_m := SphereMesh.new()
+	dome_m.radius = 4.35
+	dome_m.height = 8.4
+	dome_m.radial_segments = 28
+	dome_m.rings = 16
+	var blue_dome_mat := StandardMaterial3D.new()
+	blue_dome_mat.albedo_color = Color(0.08, 0.34, 0.76)
+	blue_dome_mat.roughness = 0.28
+	blue_dome_mat.metallic = 0.12
+	dome_m.material = blue_dome_mat
+	dome_mi.mesh = dome_m
+	dome_mi.position = Vector3(hx, sy + 10.2, hz)
+	add_child(dome_mi)
+
+func _build_courtyard_chain_neighborhood() -> void:
+	# Traditional Courtyard Chain Neighborhood (centered at x = -60, z = 236..464)
+	# Paved courtyards lined up on one straight path, separated by wide pass-through halls with curved teal roofs,
+	# largest golden hall with two red maple trees in front, yellow ginkgo trees in courtyards,
+	# long low red-walled side buildings with gray tile roofs, plus smaller plainer side chains & narrow lanes.
+	var cx := -60.0
+	var paved_col := Color(0.68, 0.66, 0.62)
+	var path_col := Color(0.78, 0.75, 0.69)
+	var red_wall := Color(0.66, 0.16, 0.13)
+	var gray_tile := Color(0.28, 0.31, 0.35)
+	var teal_roof := Color(0.10, 0.46, 0.48)
+	var gold_roof := Color(0.88, 0.68, 0.14)
+	var ginkgo_yellow := Color(0.94, 0.80, 0.14)
+	var maple_red := Color(0.78, 0.13, 0.11)
+	var trunk_col := Color(0.30, 0.20, 0.13)
+	var plain_wall := Color(0.56, 0.54, 0.51)
+
+	# 1. Main Central Courtyard Chain: 4 Paved Courtyards on one straight N-S axis
+	var court_zs := [262.0, 318.0, 374.0, 430.0]
+	for cz in court_zs:
+		# Stone-paved courtyard & central straight walkway
+		_make_box(Vector3(cx, 0.06, cz), Vector3(38.0, 0.12, 42.0), paved_col, 0.88, 0.0, true)
+		_make_box(Vector3(cx, 0.13, cz), Vector3(6.2, 0.04, 42.0), path_col, 0.84, 0.0, false)
+		# Long, low side buildings closing both East & West sides (red walls + gray tile roofs)
+		for side in [-1.0, 1.0]:
+			var sx := cx + side * 19.8
+			_make_box(Vector3(sx, 2.1, cz), Vector3(6.2, 4.2, 40.0), red_wall, 0.82, 0.0, true)
+			_make_gable_prism(Vector3(sx, 4.2 + 1.15, cz), Vector3(7.0, 2.3, 41.0), gray_tile, 0.76, PI * 0.5)
+			# Decorative timber colonnade pillars facing inside the courtyard
+			for pz_off in [-14.0, -7.0, 0.0, 7.0, 14.0]:
+				_make_box(Vector3(cx + side * 16.4, 2.0, cz + pz_off), Vector3(0.38, 4.0, 0.38), red_wall.darkened(0.15), 0.78, 0.0, false)
+		# Yellow ginkgo trees planted symmetrically inside each courtyard
+		for g_side in [-1.0, 1.0]:
+			var gx := cx + g_side * 10.5
+			var gz := cz - 4.0
+			_make_box(Vector3(gx, 1.7, gz), Vector3(0.45, 3.4, 0.45), trunk_col, 0.90, 0.0, false)
+			_make_box(Vector3(gx, 4.3, gz), Vector3(4.2, 3.0, 4.2), ginkgo_yellow, 0.84, 0.0, false)
+			_make_box(Vector3(gx, 5.8, gz), Vector3(2.8, 1.6, 2.8), ginkgo_yellow.lightened(0.08), 0.84, 0.0, false)
+
+	# 2. Wide Pass-Through Halls separating each courtyard from the next (curved teal roofs; largest one golden!)
+	var hall_zs := [236.0, 290.0, 346.0, 402.0, 458.0]
+	for hi in range(hall_zs.size()):
+		var hz: float = hall_zs[hi]
+		var is_golden := (hi == 3) # Largest centerpiece hall at z = 402
+		var hw := 36.0 if is_golden else 30.0
+		var hd := 12.0 if is_golden else 9.6
+		var hh := 6.2 if is_golden else 4.8
+		var r_col: Color = gold_roof if is_golden else teal_roof
+		var r_h := 3.6 if is_golden else 2.6
+		# Raised stone plinth with central pass-through steps
+		_make_box(Vector3(cx, 0.22, hz), Vector3(hw + 2.4, 0.44, hd + 2.4), path_col, 0.84, 0.0, false)
+		# Left & right red hall wings leaving a wide 6.4m central pass-through portal so you walk/drive through to see the next courtyard
+		var wing_w := (hw - 6.4) * 0.5
+		for side in [-1.0, 1.0]:
+			var wx := cx + side * (3.2 + wing_w * 0.5)
+			_make_box(Vector3(wx, hh * 0.5, hz), Vector3(wing_w, hh, hd), red_wall, 0.80, 0.0, true)
+		# Upper lintel beam spanning across the central pass-through doorway
+		_make_box(Vector3(cx, hh - 0.85, hz), Vector3(7.0, 1.7, hd), red_wall.darkened(0.08), 0.80, 0.0, false)
+		# Swept curved roof (teal for path halls, gleaming golden for the largest hall)
+		_make_curved_roof(Vector3(cx, hh, hz), hw, hd, r_h, r_col, 0.28 if is_golden else 0.42, 0.35 if is_golden else 0.14)
+		# Two vibrant red maple trees standing right in front of the largest golden hall
+		if is_golden:
+			for ms in [-1.0, 1.0]:
+				var mx := cx + ms * 7.8
+				var mz := hz - 10.2
+				_make_box(Vector3(mx, 1.85, mz), Vector3(0.48, 3.7, 0.48), trunk_col, 0.90, 0.0, false)
+				_make_box(Vector3(mx, 4.5, mz), Vector3(4.6, 3.2, 4.6), maple_red, 0.84, 0.0, false)
+				_make_box(Vector3(mx, 6.2, mz), Vector3(3.0, 1.8, 3.0), maple_red.lightened(0.10), 0.84, 0.0, false)
+
+	# 3. Smaller, Plainer Courtyard Chains on Both Sides (x = -114 & x = -6) with Narrow Lanes between them
+	for lane_side in [-1.0, 1.0]:
+		# Narrow stone-paved hutong lane separating main chain from side chain
+		var lane_x := cx + lane_side * 26.8
+		_make_box(Vector3(lane_x, 0.05, 347.0), Vector3(6.8, 0.10, 232.0), Color(0.58, 0.56, 0.52), 0.90, 0.0, true)
+		var scx := cx + lane_side * 46.5
+		for cz in court_zs:
+			# Smaller plainer paved courtyard
+			_make_box(Vector3(scx, 0.05, cz), Vector3(24.0, 0.10, 38.0), paved_col.darkened(0.06), 0.90, 0.0, true)
+			# Low plain gray-brick side houses with gray tile roofs
+			for s2 in [-1.0, 1.0]:
+				var bx := scx + s2 * 12.2
+				_make_box(Vector3(bx, 1.65, cz), Vector3(4.4, 3.3, 36.0), plain_wall, 0.88, 0.0, true)
+				_make_gable_prism(Vector3(bx, 3.3 + 0.85, cz), Vector3(5.0, 1.7, 36.8), gray_tile, 0.82, PI * 0.5)
+			# Simple low connecting hall between side courtyards (pass-through opening)
+			var shz := cz - 26.0
+			for s2 in [-1.0, 1.0]:
+				_make_box(Vector3(scx + s2 * 7.5, 1.75, shz), Vector3(9.0, 3.5, 6.2), plain_wall, 0.88, 0.0, true)
+			_make_box(Vector3(scx, 3.1, shz), Vector3(6.4, 0.8, 6.2), plain_wall, 0.88, 0.0, false)
+			_make_gable_prism(Vector3(scx, 3.5 + 0.95, shz), Vector3(24.6, 1.9, 7.0), gray_tile, 0.82, 0.0)
+			# Single yellow ginkgo tree in alternating side courtyards
+			_make_box(Vector3(scx + lane_side * 4.5, 1.4, cz), Vector3(0.36, 2.8, 0.36), trunk_col, 0.90, 0.0, false)
+			_make_box(Vector3(scx + lane_side * 4.5, 3.4, cz), Vector3(3.0, 2.2, 3.0), ginkgo_yellow, 0.86, 0.0, false)
+
 func _build_open_world() -> void:
 	# 1. Continuous Ground Plane (solid)
 	_make_box(Vector3(0, -0.5, 0), Vector3(4000, 1.0, 4000), Color(0.24, 0.34, 0.19), 0.92, 0.0, true)
@@ -1245,6 +1513,12 @@ func _build_open_world() -> void:
 
 	# 4c. Right-Bank Courtyard Apartment Blocks with Varied Green Roofs
 	_build_right_bank_courtyard_apartments()
+
+	# 4d. Coastal Contour-Development Hillside Neighborhood by the Sea
+	_build_contour_hillside_neighborhood()
+
+	# 4e. Traditional Courtyard Chain Neighborhood with Curved Teal/Golden Halls
+	_build_courtyard_chain_neighborhood()
 
 	# 5. Real 3D Landmarks (Cathedral, Stadium, Airport, Forest Waterfall House, Forest Trees)
 	var landmarks := [
