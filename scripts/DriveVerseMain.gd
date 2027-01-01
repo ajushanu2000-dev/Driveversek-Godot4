@@ -46,7 +46,10 @@ var world_env: WorldEnvironment
 var sky_mat: ProceduralSkyMaterial
 var camera: Camera3D
 
+const DAY_NAMES := ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+var current_day: int = 1
 var time_of_day_hours: float = 15.2
+var day_banner_timer: float = 0.0
 var in_vehicle: bool = true
 var active_vehicle_idx: int = 0
 var camera_mode: int = 0 # 0=Chase, 1=Cockpit, 2=Orbit, 3=BusPassengerSeat
@@ -1635,6 +1638,24 @@ func _setup_mobile_hud() -> void:
 	btn_repair.custom_minimum_size = Vector2(96, 42)
 	btn_repair.pressed.connect(_repair_active_vehicle)
 	dbox.add_child(btn_repair)
+	var tbox := HBoxContainer.new()
+	tbox.add_theme_constant_override("separation", 6)
+	svbox.add_child(tbox)
+	for tpair in [["DAWN", 6.25], ["DAY", 12.0], ["SUNSET", 18.25], ["NIGHT", 22.5]]:
+		var tb := Button.new()
+		tb.text = String(tpair[0])
+		tb.custom_minimum_size = Vector2(78, 40)
+		var target_h: float = float(tpair[1])
+		tb.pressed.connect(func():
+			time_of_day_hours = target_h
+			_save_world_day_state()
+		)
+		tbox.add_child(tb)
+	var btn_next_day := Button.new()
+	btn_next_day.text = "+1 DAY"
+	btn_next_day.custom_minimum_size = Vector2(88, 40)
+	btn_next_day.pressed.connect(_advance_next_day)
+	tbox.add_child(btn_next_day)
 
 	# On-foot sleek translucent joystick (Bottom-Left)
 	foot_controls = Control.new()
@@ -1696,7 +1717,22 @@ func _load_graphics_quality() -> void:
 	var saved := "4K"
 	if cfg.load("user://graphics_settings.cfg") == OK:
 		saved = str(cfg.get_value("graphics", "quality", "4K"))
+		current_day = maxi(1, int(cfg.get_value("world", "current_day", 1)))
+		time_of_day_hours = fmod(maxf(0.0, float(cfg.get_value("world", "time_of_day_hours", 15.2))), 24.0)
 	_apply_graphics_quality(saved, false)
+
+func _save_world_day_state() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://graphics_settings.cfg")
+	cfg.set_value("world", "current_day", current_day)
+	cfg.set_value("world", "time_of_day_hours", time_of_day_hours)
+	cfg.save("user://graphics_settings.cfg")
+
+func _advance_next_day() -> void:
+	current_day += 1
+	time_of_day_hours = 8.0
+	day_banner_timer = 3.0
+	_save_world_day_state()
 
 func _apply_graphics_quality(preset: String, save_cfg: bool) -> void:
 	if not (preset in ["LOW", "MEDIUM", "HIGH", "4K"]):
@@ -1871,16 +1907,25 @@ func _physics_process(delta: float) -> void:
 	_update_hud()
 
 func _update_day_night(delta: float) -> void:
-	time_of_day_hours = fmod(time_of_day_hours + delta * 0.035, 24.0)
+	time_of_day_hours += delta * 0.035
+	if time_of_day_hours >= 24.0:
+		time_of_day_hours = fmod(time_of_day_hours, 24.0)
+		current_day += 1
+		day_banner_timer = 3.0
+		_save_world_day_state()
+	if day_banner_timer > 0.0:
+		day_banner_timer = maxf(0.0, day_banner_timer - delta)
 	var sun_angle := (time_of_day_hours - 6.0) * (TAU / 24.0)
 	var pitch := -sin(sun_angle) * 1.15
 	sun_light.rotation = Vector3(pitch, sun_angle * 0.5 + 0.6, 0.0)
 	var day_f := clampf(sin(sun_angle) * 1.4, 0.0, 1.0)
 	var sunset_f := clampf(1.0 - absf(sin(sun_angle) - 0.15) * 4.0, 0.0, 1.0)
+	var wd := (current_day - 1) % 7
+	var warm_tint := 0.10 if (wd == 3 or wd == 6) else 0.0
 	sun_light.light_energy = lerpf(0.18, 1.75, day_f)
-	sun_light.light_color = Color(1.0, 0.96, 0.90).lerp(Color(1.0, 0.54, 0.24), sunset_f)
+	sun_light.light_color = Color(1.0, 0.96, 0.90).lerp(Color(1.0, 0.54, 0.24), clampf(sunset_f + warm_tint, 0.0, 1.0))
 	sky_mat.sky_top_color = Color(0.03, 0.05, 0.12).lerp(Color(0.18, 0.44, 0.82), day_f)
-	sky_mat.sky_horizon_color = Color(0.06, 0.09, 0.18).lerp(Color(0.68, 0.82, 0.96), day_f).lerp(Color(0.98, 0.56, 0.28), sunset_f * 0.8)
+	sky_mat.sky_horizon_color = Color(0.06, 0.09, 0.18).lerp(Color(0.68, 0.82, 0.96), day_f).lerp(Color(0.98, 0.56, 0.28), clampf(sunset_f * 0.8 + warm_tint * 0.5, 0.0, 1.0))
 
 func _setup_crash_fx_pools() -> void:
 	# Pooled debris / sparks / glass / dust (fixed 28 sleeping instances — zero runtime GC!)
@@ -2360,7 +2405,9 @@ func _update_hud() -> void:
 	lbl_speed.text = "%d km/h" % int(round(spd_kmh))
 	var hh := int(time_of_day_hours) % 24
 	var mm := int((time_of_day_hours - floor(time_of_day_hours)) * 60.0)
-	lbl_clock.text = "%02d:%02d" % [hh, mm]
+	var wd_name: String = DAY_NAMES[(current_day - 1) % DAY_NAMES.size()]
+	lbl_clock.text = "DAY %d (%s) %02d:%02d" % [current_day, wd_name, hh, mm]
+	lbl_clock.modulate = Color(1.0, 0.88, 0.42) if day_banner_timer > 0.0 else Color.WHITE
 	var dc := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	var prims := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 	lbl_stats.text = "%d FPS | DC %d | %.1fk Δ" % [Engine.get_frames_per_second(), dc, float(prims) / 1000.0]
