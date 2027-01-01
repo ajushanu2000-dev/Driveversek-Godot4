@@ -576,7 +576,7 @@ func _build_paris_mansard_block(cx: float, cz: float, block_idx: int) -> void:
 	var shop_count := 5
 	var shop_step := (bd - 6.0) / float(shop_count)
 	for side in [-1.0, 1.0]:
-		var fx := cx + side * (bw * 0.5 + 0.08)
+		var fx : float = cx + side * (bw * 0.5 + 0.08)
 		for s in range(shop_count):
 			var sz_pos := cz - (bd * 0.5 - 3.0) + (float(s) + 0.5) * shop_step
 			var awn_col: Color = awning_colors[(block_idx + s) % awning_colors.size()]
@@ -593,7 +593,7 @@ func _build_paris_mansard_block(cx: float, cz: float, block_idx: int) -> void:
 	if wall_h > 17.5:
 		floor_ys.append(16.0)
 	for side in [-1.0, 1.0]:
-		var wx := cx + side * (bw * 0.5 + 0.07)
+		var wx : float = cx + side * (bw * 0.5 + 0.07)
 		# Continuous Haussmann 2nd-floor & top-floor black iron balconies
 		_make_box(Vector3(cx + side * (bw * 0.5 + 0.45), 4.75, cz), Vector3(0.90, 0.14, bd - 1.2), cream_trim, 0.72, 0.0, false)
 		_make_box(Vector3(cx + side * (bw * 0.5 + 0.86), 5.30, cz), Vector3(0.08, 0.95, bd - 1.2), iron_black, 0.32, 0.75, false)
@@ -615,7 +615,7 @@ func _build_paris_mansard_block(cx: float, cz: float, block_idx: int) -> void:
 
 	# 5. Row of small dormer windows along the steep lower slate roof (East & West sides)
 	for side in [-1.0, 1.0]:
-		var dx := cx + side * (bw * 0.5 - 0.35)
+		var dx : float = cx + side * (bw * 0.5 - 0.35)
 		for b in range(win_bays):
 			var dz := cz - (bd * 0.5 - 2.0) + (float(b) + 0.5) * win_step
 			_make_box(Vector3(dx, wall_h + 1.55, dz), Vector3(0.95, 1.65, 1.25), cream_trim, 0.75, 0.0, false)
@@ -870,7 +870,7 @@ func _build_gothic_cathedral(cx: float, cz: float) -> void:
 
 	# 2. Two tall square facade towers (z = cz + 20) with soaring green copper spires (64m total!)
 	for side in [-1.0, 1.0]:
-		var tx := cx + side * 8.2
+		var tx : float = cx + side * 8.2
 		var tz := cz + 19.5
 		_make_box(Vector3(tx, 20.0, tz), Vector3(8.4, 40.0, 8.4), stone, 0.85, 0.0, true)
 		_make_box(Vector3(tx, 40.4, tz), Vector3(9.0, 1.0, 9.0), stone_dark, 0.86, 0.0, false)
@@ -927,7 +927,7 @@ func _build_gothic_cathedral(cx: float, cz: float) -> void:
 		for i in range(6):
 			var bz_pos := cz - 17.5 + float(i) * 7.0
 			# Outer buttress pier + pinnacle
-			var pier_x := cx + side * 14.5
+			var pier_x : float = cx + side * 14.5
 			_make_box(Vector3(pier_x, 10.5, bz_pos), Vector3(2.2, 21.0, 2.0), stone_dark, 0.86, 0.0, true)
 			_make_spire_pyramid(Vector3(pier_x, 21.0, bz_pos), 2.0, 4.5, stone, 0.84, 0.0)
 			# Flying arch struts bridging pier to upper nave wall
@@ -938,7 +938,7 @@ func _build_gothic_cathedral(cx: float, cz: float) -> void:
 			# Long pointed nave lancet window between buttresses
 			if i < 5:
 				var wz := bz_pos + 3.5
-				var wx := cx + side * 9.08
+				var wx : float = cx + side * 9.08
 				_make_box(Vector3(wx, 14.5, wz), Vector3(0.22, 11.5, 2.2), stained_glass, 0.14, 0.22, false)
 				_make_gable_prism(Vector3(wx, 21.2, wz), Vector3(0.24, 2.2, 2.2), stained_glass, 0.14, 0.0)
 
@@ -1287,7 +1287,7 @@ func _build_courtyard_chain_neighborhood() -> void:
 		_make_box(Vector3(cx, 0.13, cz), Vector3(6.2, 0.04, 42.0), path_col, 0.84, 0.0, false)
 		# Long, low side buildings closing both East & West sides (red walls + gray tile roofs)
 		for side in [-1.0, 1.0]:
-			var sx := cx + side * 19.8
+			var sx : float = cx + side * 19.8
 			_make_box(Vector3(sx, 2.1, cz), Vector3(6.2, 4.2, 40.0), red_wall, 0.82, 0.0, true)
 			_make_gable_prism(Vector3(sx, 4.2 + 1.15, cz), Vector3(7.0, 2.3, 41.0), gray_tile, 0.76, PI * 0.5)
 			# Decorative timber colonnade pillars facing inside the courtyard
@@ -1295,8 +1295,8 @@ func _build_courtyard_chain_neighborhood() -> void:
 				_make_box(Vector3(cx + side * 16.4, 2.0, cz + pz_off), Vector3(0.38, 4.0, 0.38), red_wall.darkened(0.15), 0.78, 0.0, false)
 		# Yellow ginkgo trees planted symmetrically inside each courtyard
 		for g_side in [-1.0, 1.0]:
-			var gx := cx + g_side * 10.5
-			var gz := cz - 4.0
+			var gx : float = cx + g_side * 10.5
+			var gz : float = cz - 4.0
 			_make_box(Vector3(gx, 1.7, gz), Vector3(0.45, 3.4, 0.45), trunk_col, 0.90, 0.0, false)
 			_make_box(Vector3(gx, 4.3, gz), Vector3(4.2, 3.0, 4.2), ginkgo_yellow, 0.84, 0.0, false)
 			_make_box(Vector3(gx, 5.8, gz), Vector3(2.8, 1.6, 2.8), ginkgo_yellow.lightened(0.08), 0.84, 0.0, false)
@@ -1316,7 +1316,7 @@ func _build_courtyard_chain_neighborhood() -> void:
 		# Left & right red hall wings leaving a wide 6.4m central pass-through portal so you walk/drive through to see the next courtyard
 		var wing_w := (hw - 6.4) * 0.5
 		for side in [-1.0, 1.0]:
-			var wx := cx + side * (3.2 + wing_w * 0.5)
+			var wx : float = cx + side * (3.2 + wing_w * 0.5)
 			_make_box(Vector3(wx, hh * 0.5, hz), Vector3(wing_w, hh, hd), red_wall, 0.80, 0.0, true)
 		# Upper lintel beam spanning across the central pass-through doorway
 		_make_box(Vector3(cx, hh - 0.85, hz), Vector3(7.0, 1.7, hd), red_wall.darkened(0.08), 0.80, 0.0, false)
@@ -1325,7 +1325,7 @@ func _build_courtyard_chain_neighborhood() -> void:
 		# Two vibrant red maple trees standing right in front of the largest golden hall
 		if is_golden:
 			for ms in [-1.0, 1.0]:
-				var mx := cx + ms * 7.8
+				var mx : float = cx + ms * 7.8
 				var mz := hz - 10.2
 				_make_box(Vector3(mx, 1.85, mz), Vector3(0.48, 3.7, 0.48), trunk_col, 0.90, 0.0, false)
 				_make_box(Vector3(mx, 4.5, mz), Vector3(4.6, 3.2, 4.6), maple_red, 0.84, 0.0, false)
@@ -1334,19 +1334,19 @@ func _build_courtyard_chain_neighborhood() -> void:
 	# 3. Smaller, Plainer Courtyard Chains on Both Sides (x = -114 & x = -6) with Narrow Lanes between them
 	for lane_side in [-1.0, 1.0]:
 		# Narrow stone-paved hutong lane separating main chain from side chain
-		var lane_x := cx + lane_side * 26.8
+		var lane_x : float = cx + lane_side * 26.8
 		_make_box(Vector3(lane_x, 0.05, 347.0), Vector3(6.8, 0.10, 232.0), Color(0.58, 0.56, 0.52), 0.90, 0.0, true)
-		var scx := cx + lane_side * 46.5
+		var scx : float = cx + lane_side * 46.5
 		for cz in court_zs:
 			# Smaller plainer paved courtyard
 			_make_box(Vector3(scx, 0.05, cz), Vector3(24.0, 0.10, 38.0), paved_col.darkened(0.06), 0.90, 0.0, true)
 			# Low plain gray-brick side houses with gray tile roofs
 			for s2 in [-1.0, 1.0]:
-				var bx := scx + s2 * 12.2
+				var bx : float = scx + s2 * 12.2
 				_make_box(Vector3(bx, 1.65, cz), Vector3(4.4, 3.3, 36.0), plain_wall, 0.88, 0.0, true)
 				_make_gable_prism(Vector3(bx, 3.3 + 0.85, cz), Vector3(5.0, 1.7, 36.8), gray_tile, 0.82, PI * 0.5)
 			# Simple low connecting hall between side courtyards (pass-through opening)
-			var shz := cz - 26.0
+			var shz : float = cz - 26.0
 			for s2 in [-1.0, 1.0]:
 				_make_box(Vector3(scx + s2 * 7.5, 1.75, shz), Vector3(9.0, 3.5, 6.2), plain_wall, 0.88, 0.0, true)
 			_make_box(Vector3(scx, 3.1, shz), Vector3(6.4, 0.8, 6.2), plain_wall, 0.88, 0.0, false)
@@ -1493,7 +1493,7 @@ func _build_open_world() -> void:
 			_make_gable_prism(Vector3(179.4, wall_h + roof_h * 0.5 + 0.22, hz), Vector3(11.26, roof_h + 0.34, 7.22), rcol, 0.74)
 			# Multi-floor facade windows & street-level doorway facing the waterfront (+X) and street (-X)
 			for side in [-1.0, 1.0]:
-				var wx := 179.4 + side * 5.66
+				var wx : float = 179.4 + side * 5.66
 				_make_box(Vector3(wx, 1.25, hz), Vector3(0.16, 2.3, 1.35), Color(0.26, 0.17, 0.12), 0.75, 0.0, false)
 				for fl in range(1, floors):
 					var wy := float(fl) * 3.15 + 1.35
@@ -1625,8 +1625,12 @@ func _setup_tower_impostors() -> void:
 shader_type spatial;
 render_mode cull_disabled;
 uniform sampler2D impostor_atlas : source_color, filter_linear_mipmap, repeat_disable;
+varying vec4 v_custom;
+void vertex() {
+	v_custom = INSTANCE_CUSTOM;
+}
 void fragment() {
-	vec2 uv = INSTANCE_CUSTOM.xy + UV * INSTANCE_CUSTOM.zw;
+	vec2 uv = v_custom.xy + UV * v_custom.zw;
 	vec4 tex = texture(impostor_atlas, uv);
 	ALBEDO = tex.rgb;
 	ALPHA = tex.a;
