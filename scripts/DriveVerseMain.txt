@@ -1920,7 +1920,6 @@ func _update_day_night(delta: float) -> void:
 	sun_light.rotation = Vector3(pitch, sun_angle * 0.5 + 0.6, 0.0)
 	var day_f := clampf(sin(sun_angle) * 1.4, 0.0, 1.0)
 	var sunset_f := clampf(1.0 - absf(sin(sun_angle) - 0.15) * 4.0, 0.0, 1.0)
-	# Subtle weekday sky warmth shift so each day feels distinct
 	var wd := (current_day - 1) % 7
 	var warm_tint := 0.10 if (wd == 3 or wd == 6) else 0.0
 	sun_light.light_energy = lerpf(0.18, 1.75, day_f)
