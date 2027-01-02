@@ -83,7 +83,7 @@ var drive_controls: Control
 var foot_controls: Control
 var settings_panel: PanelContainer
 var lbl_settings_title: Label
-var quality_preset: String = "4K"
+var quality_preset: String = "HIGH"
 var quality_buttons: Dictionary = {}
 var impostors_enabled: bool = true
 var occlusion_enabled: bool = true
@@ -106,17 +106,24 @@ var crash_audio_player: AudioStreamPlayer
 var crash_audio_pb: AudioStreamGeneratorPlayback
 var lbl_damage: Label
 
+var _grounded_forest_cache: Dictionary = {}
+
 func _ready() -> void:
+	print("[DV-BOOT] start")
 	_setup_environment()
-	_build_open_world()
-	_spawn_vehicles()
-	_spawn_player()
 	_setup_camera()
 	_setup_mobile_hud()
+	print("[DV-BOOT] env/cam/hud ok")
+	_build_open_world()
+	print("[DV-BOOT] world ok")
+	_spawn_vehicles()
+	print("[DV-BOOT] vehicles ok (active 3D loaded, others lazy)")
+	_spawn_player()
 	_update_control_visibility()
 	_load_graphics_quality()
 	_setup_crash_fx_pools()
 	_setup_crash_audio()
+	print("[DV-BOOT] ready complete!")
 
 func _setup_environment() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
@@ -305,6 +312,10 @@ func _flatten_grass_or_terrain_mesh(mi: MeshInstance3D, node_xform: Transform3D,
 	# Flattens any elevated hill/terrain/grass slab mesh so its grass sits flush at ground level
 	if mi.mesh == null or not (mi.mesh is ArrayMesh):
 		return
+	var cache_key := "%d_%.2f" % [mi.mesh.get_instance_id(), target_y]
+	if _grounded_forest_cache.has(cache_key):
+		mi.mesh = _grounded_forest_cache[cache_key]
+		return
 	var src_mesh := mi.mesh as ArrayMesh
 	var inv_xform := node_xform.affine_inverse()
 	var new_mesh := ArrayMesh.new()
@@ -343,6 +354,7 @@ func _flatten_grass_or_terrain_mesh(mi: MeshInstance3D, node_xform: Transform3D,
 		if mat != null:
 			new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
 	if modified:
+		_grounded_forest_cache[cache_key] = new_mesh
 		mi.mesh = new_mesh
 
 func _ground_forest_to_level(holder: Node3D, target_y: float = 0.0, flatten_terrain: bool = true) -> void:
@@ -1772,10 +1784,12 @@ func _spawn_vehicles() -> void:
 		cs.shape = sh
 		cs.position.y = spec["h"] * 0.5
 		body.add_child(cs)
-		var vis := _load_glb_normalized(spec["glb"], Vector3(spec["w"], spec["h"], spec["len"]))
-		if vis != null:
-			body.add_child(vis)
-			_upgrade_vehicle_materials(vis)
+		var vis: Node3D = null
+		if i == active_vehicle_idx:
+			vis = _load_glb_normalized(spec["glb"], Vector3(spec["w"], spec["h"], spec["len"]))
+			if vis != null:
+				body.add_child(vis)
+				_upgrade_vehicle_materials(vis)
 		add_child(body)
 		vehicles.append({
 			"body": body,
@@ -1992,7 +2006,7 @@ func _toggle_settings() -> void:
 
 func _load_graphics_quality() -> void:
 	var cfg := ConfigFile.new()
-	var saved := "4K"
+	var saved := "HIGH"
 	if cfg.load("user://graphics_settings.cfg") == OK:
 		saved = str(cfg.get_value("graphics", "quality", "4K"))
 		current_day = maxi(1, int(cfg.get_value("world", "current_day", 1)))
@@ -2089,6 +2103,8 @@ func _apply_graphics_quality(preset: String, save_cfg: bool) -> void:
 		cfg.save("user://graphics_settings.cfg")
 
 func _toggle_vehicle() -> void:
+	if in_vehicle == false:
+		_ensure_vehicle_visual_loaded(active_vehicle_idx)
 	in_vehicle = not in_vehicle
 	player_body.visible = not in_vehicle
 	if not in_vehicle:
@@ -2096,8 +2112,22 @@ func _toggle_vehicle() -> void:
 		player_body.position = vb.position + Vector3(2.4, 0.4, 0.0)
 	_update_control_visibility()
 
+func _ensure_vehicle_visual_loaded(idx: int) -> void:
+	if idx < 0 or idx >= vehicles.size():
+		return
+	var v: Dictionary = vehicles[idx]
+	if v.get("vis", null) != null:
+		return
+	var spec: Dictionary = v["spec"]
+	var vis := _load_glb_normalized(spec["glb"], Vector3(spec["w"], spec["h"], spec["len"]))
+	if vis != null:
+		(v["body"] as Node3D).add_child(vis)
+		_upgrade_vehicle_materials(vis)
+		v["vis"] = vis
+
 func _next_vehicle() -> void:
 	active_vehicle_idx = (active_vehicle_idx + 1) % vehicles.size()
+	_ensure_vehicle_visual_loaded(active_vehicle_idx)
 	in_vehicle = true
 	player_body.visible = false
 	camera_mode = 0
